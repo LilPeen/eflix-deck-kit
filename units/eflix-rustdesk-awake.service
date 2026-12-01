@@ -1,0 +1,8 @@
+[Unit]
+Description=E-Flix: keep the Deck awake during RustDesk sessions
+[Service]
+ExecStart=%h/.local/share/eflix/rustdesk-awake.sh
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

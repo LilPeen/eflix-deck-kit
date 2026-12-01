@@ -1,0 +1,61 @@
+<p align="center"><img src="eflix-192.png" width="96" alt="E-Flix"></p>
+
+# E-Flix Deck Kit
+
+One run sets up a Steam Deck the way we run ours: Decky with a good plugin set, the best settings for your games, Epic games in your library, and (if you want) emulators, save sync with E-Flix Games, and remote help.
+
+## Install (about 5 minutes)
+
+1. Press the **Steam** button → **Power** → **Switch to Desktop**.
+2. Open **Konsole** (Start menu → System → Konsole).
+3. Paste this line and press Enter. (In Konsole, paste is **Ctrl+Shift+V**.)
+
+   ```bash
+   bash <(curl -fsSL https://raw.githubusercontent.com/LilPeen/eflix-deck-kit/main/install.sh)
+   ```
+
+4. Enter your Deck's admin password. If you never made one, the kit walks you through it.
+5. Tick what you want and press OK. When it says **Done**, double-click **Return to Gaming Mode**.
+
+You can run it again any time. Every step checks what is already there and only adds what's missing.
+
+## What you can pick
+
+| Option | What you get |
+| --- | --- |
+| **Decky + plugins** (on by default) | [Decky Loader](https://decky.xyz) plus ProtonDB Badges, HowLongToBeat, SteamGridDB (artwork), TabMaster, CSS Loader and Audio Loader (themes), Game Theme Music, Storage Cleaner, Wine Cellar (Proton versions), AutoFlatpaks, Deck Settings, Lossless Scaling frame-gen (LSFG-VK), Decky-Framegen, Controller Tools and Bluetooth. Plugins come from the official Decky store and their checksums are verified. |
+| **Game settings** (on) | Steam's per-game performance settings (frame cap, refresh rate, power limit) for about 50 popular games, applied only to games you have installed. Lossless Scaling frame-gen is added to 6 heavy games if you own Lossless Scaling. A few picky games get GE-Proton. A desktop button, **E-Flix Game Settings**, redoes this after you install new games. It closes Steam for a few seconds. |
+| **Epic Games** (on) | Junk-Store (your Epic library inside Steam) plus an **Epic Login** desktop button. Use it once in Desktop Mode, then open ⋯ → Decky → Junk-Store → Epic in Game Mode. |
+| **EmuDeck** | Opens EmuDeck's own installer at the end. Pick Easy Mode. |
+| **E-Flix Games save sync** | Your emulator saves (RetroArch, Dolphin, PCSX2, PPSSPP, DuckStation, melonDS, Cemu, RPCS3, Eden) sync with your E-Flix Games account when you start and quit a game, and every 15 minutes. That's the same save on your Deck, the TV and in the browser. You need an E-Flix Games account and its address (if you don't know it, this one isn't for you). The kit shows a code, and you approve it on the E-Flix Games site. Saves only; it never downloads games. |
+| **RustDesk** | Remote-help app (Desktop Mode). The Deck won't go to sleep while someone is connected. Set a permanent password in RustDesk → Settings → Security if you want that. |
+| **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop icons into `~/eflix-kit-old-<date>`. Nothing is deleted. |
+
+## Good to know
+
+- **Lossless Scaling frame-gen:** buy [Lossless Scaling](https://store.steampowered.com/app/993090/) on Steam, install it, then open ⋯ → Decky → LSFG-VK and press **Install**. Press **E-Flix Game Settings** once more and the 6 heavy games get frame-gen.
+- **Decky-Framegen:** on a game with DLSS or FSR, open ⋯ → Decky → Framegen → **Patch**, then turn on frame generation in the game's graphics menu.
+- **PS2 saves:** PCSX2 must use a *folder* memory card (Settings → Memory Cards → Create → Folder) for save sync to pick it up.
+- **Switch saves** sync with the Eden emulator.
+- **Logs:** `~/eflix-kit.log`. Save sync logs to `~/.local/share/eflix/decksync-data/decksync.log`.
+
+## Undo
+
+```bash
+bash ~/.local/share/eflix-kit/uninstall.sh
+```
+
+This removes the kit's own buttons, timers and save-sync hooks. Decky and its plugins, EmuDeck, RustDesk and your game settings stay; remove those from Decky's settings or the Discover store. Your saves are never deleted.
+
+## What it changes, exactly
+
+Everything is plain bash and Python in this repo:
+
+- `kit.sh`: the installer
+- `lib/plugins.py`: Decky store installs
+- `lib/gamesettings.py`: the per-game settings table
+- `lib/decksync.py`: save sync
+
+The kit writes only to your home folder, apart from the official Decky installer and `systemctl` for Decky's own service. Steam's config files are backed up as `*.bak-eflix-<date>` before the game settings are written.
+
+Questions? Ask whoever sent you this link.

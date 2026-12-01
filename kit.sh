@@ -1,0 +1,194 @@
+#!/bin/bash
+# E-Flix Deck Kit: one-run setup for a Steam Deck (Desktop Mode). https://github.com/LilPeen/eflix-deck-kit
+# Run:  bash <(curl -fsSL https://raw.githubusercontent.com/LilPeen/eflix-deck-kit/main/install.sh)
+# Re-running is safe: every step checks what is already there.
+K="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+E="$HOME/.local/share/eflix"          # where the kit's own tools live
+LOG="$HOME/eflix-kit.log"
+ICON="$K/eflix-192.png"
+T="E-Flix Deck Kit"
+DATE=$(date +%Y%m%d)
+mkdir -p "$E" "$HOME/.config/systemd/user" "$HOME/.local/share/applications"
+exec > >(tee -a "$LOG") 2>&1
+echo "=== $T $(date '+%F %T') ==="
+
+z() { zenity --window-icon="$ICON" --title="$T" "$@" 2>/dev/null; }
+say() { echo ">> $*"; }
+
+if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+  echo "Run this in Desktop Mode (Steam button > Power > Switch to Desktop), inside Konsole."; exit 1
+fi
+
+# ---------- admin (sudo) password ----------
+if passwd -S "$USER" 2>/dev/null | awk '{exit !($2=="NP" || $2=="L")}'; then
+  z --info --width=420 --text="Your Deck doesn't have an admin password yet.\n\nIn the Konsole window, type a new password, press Enter, then type it again.\n(Nothing shows while you type; that's normal.)\n\nWrite it down. You'll need it for things like this."
+  until passwd; do echo "Let's try that again."; done
+fi
+ok=0
+for i in 1 2 3; do
+  pw=$(z --password --text="Admin (sudo) password for this Deck:") || exit 1
+  if printf '%s\n' "$pw" | sudo -S -v 2>/dev/null; then ok=1; break; fi
+  z --error --text="That password didn't work. Try again."
+done
+unset pw
+[ $ok = 1 ] || { z --error --text="No admin password, stopping."; exit 1; }
+( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) & KEEP=$!
+trap 'kill $KEEP 2>/dev/null' EXIT
+
+# ---------- pick what to install ----------
+PICK=$(z --list --checklist --width=760 --height=460 \
+  --text="Pick what to set up. Everything can be re-run or undone later (see the README)." \
+  --column="" --column="key" --column="What it does" --hide-column=2 --print-column=2 --separator=" " \
+  TRUE decky   "Decky Loader + the E-Flix plugin set (ProtonDB, HowLongToBeat, artwork, themes, frame-gen, ...)" \
+  TRUE games   "Best settings for the games you have installed (+ an 'E-Flix Game Settings' button for new games)" \
+  TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
+  FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
+  FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
+  FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
+  TRUE tidy    "Tidy up: retire CryoUtilities, move old desktop icons into a folder") || exit 0
+has() { [[ " $PICK " == *" $1 "* ]]; }
+say "picked: $PICK"
+DONE=(); SKIP=()
+
+# ---------- Decky + plugins ----------
+if has decky; then
+  if ! systemctl is-active --quiet plugin_loader; then
+    say "installing Decky Loader"
+    curl -fsSL https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_release.sh | sh \
+      && DONE+=("Decky Loader") || SKIP+=("Decky Loader (install failed, see $LOG)")
+  else
+    DONE+=("Decky Loader (already there)")
+  fi
+  PLUG=("ProtonDB Badges" "HLTB for Deck" "SteamGridDB" "TabMaster" "CSS Loader" "Audio Loader" "Game Theme Music"
+        "Storage Cleaner" "Wine Cellar" "AutoFlatpaks" "Deck Settings" "Decky LSFG-VK" "Decky-Framegen"
+        "Controller Tools" "Bluetooth")
+  has epic && PLUG+=("Junk-Store")
+  has emudeck && PLUG+=("EmuDecky")
+  if systemctl is-active --quiet plugin_loader; then
+    say "installing plugins"
+    out=$(sudo python3 "$K/lib/plugins.py" "${PLUG[@]}"); echo "$out"; DONE+=("$(echo "$out" | head -1)")
+    echo "$out" | grep -q skipped && SKIP+=("$(echo "$out" | grep skipped)")
+  fi
+fi
+
+# ---------- Epic ----------
+if has epic; then
+  flatpak info com.github.derrod.legendary >/dev/null 2>&1 || flatpak install -y --user --noninteractive flathub com.github.derrod.legendary
+  install -m755 "$K/lib/epic-login.sh" "$E/epic-login.sh"
+  cat > "$HOME/.local/share/applications/eflix-epic-login.desktop" <<D
+[Desktop Entry]
+Name=Epic Login (Junk-Store)
+Comment=Sign Junk-Store into your Epic account
+Exec=konsole --hide-menubar -e $E/epic-login.sh
+Icon=com.github.derrod.legendary
+Terminal=false
+Type=Application
+Categories=Game;
+D
+  install -m755 "$HOME/.local/share/applications/eflix-epic-login.desktop" "$HOME/Desktop/Epic Login.desktop"
+  DONE+=("Epic Login button (use it once, then open Junk-Store > Epic in Game Mode)")
+fi
+
+# ---------- RustDesk ----------
+if has rustdesk; then
+  flatpak info com.rustdesk.RustDesk >/dev/null 2>&1 || flatpak install -y --user --noninteractive flathub com.rustdesk.RustDesk
+  A=$(ls "$HOME"/.local/share/flatpak/exports/share/applications/com.rustdesk.RustDesk.desktop /var/lib/flatpak/exports/share/applications/com.rustdesk.RustDesk.desktop 2>/dev/null | head -1)
+  if [ -n "$A" ]; then
+    mkdir -p "$HOME/.config/autostart"; cp "$A" "$HOME/.config/autostart/"; install -m755 "$A" "$HOME/Desktop/RustDesk.desktop"
+  fi
+  install -m755 "$K/lib/rustdesk-awake.sh" "$E/rustdesk-awake.sh"
+  cp "$K/units/eflix-rustdesk-awake.service" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now eflix-rustdesk-awake.service
+  DONE+=("RustDesk (opens in Desktop Mode; set a permanent password in its Settings > Security)")
+fi
+
+# ---------- E-Flix Games save sync ----------
+if has romm; then
+  install -m755 "$K/lib/decksync.py" "$E/decksync"
+  install -m755 "$K/lib/decksync-hooks.sh" "$E/decksync-hooks.sh"
+  mkdir -p "$HOME/.config/eflix"
+  C="$HOME/.config/eflix/decksync.conf"
+  [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
+  if ! grep -q '^ROMM_URL=.' "$C"; then
+    addr=$(z --entry --width=460 --text="E-Flix Games address\n(the site where you play games in the browser, e.g. something.com):") || addr=""
+    addr=$(echo "$addr" | tr -d '[:space:]'); addr=${addr%/}; addr=${addr%/api}
+    [ -n "$addr" ] && [[ "$addr" != http* ]] && addr="https://$addr"
+    if [ -n "$addr" ]; then printf 'ROMM_URL=%s/api\nWEB_URL=%s\n' "$addr" "$addr" >> "$C"; fi
+  fi
+  if ! grep -q '^ROMM_URL=.' "$C"; then
+    SKIP+=("Save sync skipped: no E-Flix Games address entered (run the kit again to add it)")
+  else
+  cp "$K"/units/decksync.service "$K"/units/decksync.timer "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now decksync.timer
+  "$E/decksync-hooks.sh" || true
+  install -m755 "$K/lib/pair.sh" "$E/pair.sh"
+  cat > "$HOME/.local/share/applications/eflix-save-sync.desktop" <<D
+[Desktop Entry]
+Name=E-Flix Save Sync (pair)
+Comment=Link this Deck to your E-Flix Games account
+Exec=konsole --hide-menubar -e $E/pair.sh
+Icon=$E/eflix-192.png
+Terminal=false
+Type=Application
+Categories=Game;
+D
+  cp "$ICON" "$E/eflix-192.png"
+  if [ -s "$HOME/.local/share/eflix/decksync-data/.romm-token" ]; then
+    DONE+=("E-Flix Games save sync (already paired)")
+  else
+    "$E/pair.sh" --kit && DONE+=("E-Flix Games save sync (paired)") || SKIP+=("Save sync not paired yet: use the 'E-Flix Save Sync (pair)' app later")
+  fi
+  fi
+fi
+
+# ---------- tidy ----------
+if has tidy; then
+  H="$HOME/eflix-kit-old-$DATE"; moved=0
+  if [ -d "$HOME/.cryo_utilities" ]; then
+    mkdir -p "$H"; mv "$HOME/.cryo_utilities" "$H/cryo_utilities"; moved=1
+    for f in "$HOME"/Desktop/*Cryo*.desktop "$HOME"/.local/share/applications/*Cryo*.desktop; do [ -e "$f" ] && mv "$f" "$H/"; done
+    DONE+=("CryoUtilities retired (files in ~/$(basename "$H"); its swap/memory tweaks are left as they are)")
+  fi
+  for f in "$HOME"/Desktop/*; do
+    [ -e "$f" ] || continue
+    case "$(basename "$f")" in
+      Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Flix Game Settings.desktop"|EmuDeck.desktop) ;;
+      *) mkdir -p "$H/Desktop"; mv -n "$f" "$H/Desktop/"; moved=1;;
+    esac
+  done
+  [ $moved = 1 ] && DONE+=("Desktop tidied (old icons in ~/$(basename "$H"))")
+fi
+
+# ---------- game settings (last before EmuDeck: closes and restarts Steam) ----------
+if has games; then
+  install -m755 "$K/lib/gamesettings.py" "$E/gamesettings.py"
+  install -m755 "$K/lib/gamesettings.sh" "$E/gamesettings.sh"
+  cp "$ICON" "$E/eflix-192.png"
+  cat > "$HOME/.local/share/applications/eflix-game-settings.desktop" <<D
+[Desktop Entry]
+Name=E-Flix Game Settings
+Comment=Apply the best known Deck settings to the games you have installed (closes Steam for a moment)
+Exec=konsole --hide-menubar -e $E/gamesettings.sh
+Icon=$E/eflix-192.png
+Terminal=false
+Type=Application
+Categories=Game;
+D
+  install -m755 "$HOME/.local/share/applications/eflix-game-settings.desktop" "$HOME/Desktop/E-Flix Game Settings.desktop"
+  "$E/gamesettings.sh" --kit && DONE+=("Game settings applied (button on the desktop for new games)") || SKIP+=("Game settings: see $LOG")
+fi
+
+# ---------- EmuDeck (interactive, last) ----------
+if has emudeck; then
+  z --info --width=420 --text="Next, EmuDeck's own installer opens.\n\nPick 'Easy Mode' and choose where your games go (SD card is fine).\n\nWhen it finishes, put your games in the Emulation/roms folders and run Steam ROM Manager from EmuDeck."
+  curl -fsSL https://raw.githubusercontent.com/dragoonDorise/EmuDeck/main/install.sh | bash
+  has romm && "$E/decksync-hooks.sh" || true
+  DONE+=("EmuDeck installer opened")
+fi
+
+# ---------- summary ----------
+sum="Done!\n\n"; for d in "${DONE[@]}"; do sum+="✔ $d\n"; done
+[ ${#SKIP[@]} -gt 0 ] && { sum+="\nNeeds a look:\n"; for s in "${SKIP[@]}"; do sum+="• $s\n"; done; }
+sum+="\nGo back to Game Mode with the 'Return to Gaming Mode' icon.\nDecky is under the ⋯ button (plug icon).\nLog: ~/eflix-kit.log"
+echo -e "$sum"
+z --info --width=520 --text="$sum"

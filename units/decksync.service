@@ -1,0 +1,6 @@
+[Unit]
+Description=E-Flix Games save sync (catch-up)
+[Service]
+Type=oneshot
+ExecStartPre=-%h/.local/share/eflix/decksync-hooks.sh
+ExecStart=%h/.local/share/eflix/decksync sync

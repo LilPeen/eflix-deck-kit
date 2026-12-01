@@ -1,0 +1,8 @@
+[Unit]
+Description=E-Flix save sync every 15 min
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+Persistent=true
+[Install]
+WantedBy=timers.target
