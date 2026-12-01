@@ -122,6 +122,15 @@ if has romm; then
   cp "$K"/units/decksync.service "$K"/units/decksync.timer "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload; systemctl --user enable --now decksync.timer
   "$E/decksync-hooks.sh" || true
+  # EmuDeck rewrites its launchers (updates, reinstalls): re-add the save-sync hook as soon as one changes
+  LD=$(grep -oP '^emulationPath="?\K[^"]*' "$HOME/.config/EmuDeck/settings.sh" 2>/dev/null | head -1)/tools/launchers
+  if [ -d "$LD" ]; then
+    { echo '[Unit]'; echo 'Description=E-Flix: re-add save-sync hook when EmuDeck rewrites its launchers'; echo '[Path]'
+      for f in eden retroarch cemu rpcs3 ppsspp duckstation melonds; do echo "PathChanged=$LD/$f.sh"; done
+      echo '[Install]'; echo 'WantedBy=default.target'; } > "$HOME/.config/systemd/user/decksync-rehook.path"
+    printf '[Unit]\nDescription=E-Flix: re-add save-sync hook to EmuDeck launchers\n[Service]\nType=oneshot\nExecStartPre=/bin/sleep 2\nExecStart=%%h/.local/share/eflix/decksync-hooks.sh\n' > "$HOME/.config/systemd/user/decksync-rehook.service"
+    systemctl --user daemon-reload; systemctl --user enable --now decksync-rehook.path
+  fi
   install -m755 "$K/lib/pair.sh" "$E/pair.sh"
   cat > "$HOME/.local/share/applications/eflix-save-sync.desktop" <<D
 [Desktop Entry]

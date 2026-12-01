@@ -73,6 +73,19 @@ def ra_savedir():
 
 
 RA_SRM = os.path.join(ra_savedir(), '{stem}.srm')
+def _eden_root():
+    """Eden's data root: EmuDeck points nand at Emulation/storage/eden on the SD (qt-config.ini), else ~/.local/share/eden."""
+    try:
+        for ln in open(os.path.join(HOME, '.config/eden/qt-config.ini')):
+            if ln.startswith('nand_directory='):
+                d = ln.split('=', 1)[1].strip().rstrip('/')
+                if d.endswith('/nand'):
+                    return d[:-5]
+    except OSError:
+        pass
+    return os.path.join(HOME, '.local/share/eden')
+
+
 P = {
     'nes': ('nes', 'ra', {'core': 'fceumm'}), 'famicom': ('famicom', 'ra', {'core': 'fceumm'}),
     'snes': ('snes', 'ra', {'core': 'snes9x'}), 'sfc': ('sfam', 'ra', {'core': 'snes9x'}),
@@ -86,7 +99,7 @@ P = {
     'ngp': ('ngp', 'ra', {'core': 'mednafen_ngp'}), 'ngpc': ('ngpc', 'ra', {'core': 'mednafen_ngp'}),
     'nds': ('nds', 'raw', {'core': 'melonds', 'local': os.path.join(SAVES, 'melonds/saves/{stem}.sav')}),
     'psx': ('psx', 'raw', {'core': 'pcsx_rearmed', 'local': os.path.join(SAVES, 'duckstation/saves/{stem}_1.mcd')}),
-    'switch': ('switch', 'zip', {'emu': 'eden', 'root': os.path.join(HOME, '.local/share/eden'),
+    'switch': ('switch', 'zip', {'emu': 'eden', 'root': _eden_root(),
                                  'subtrees': ['nand/user/save', 'nand/system/save/8000000000000010'],
                                  'always': ['nand/system/save/8000000000000010'], 'title': 'switch'}),
     'wiiu': ('wiiu', 'zip', {'emu': 'cemu', 'root': os.path.join(ROMS, 'wiiu/mlc01'), 'subtrees': ['usr/save'], 'title': 'mtime'}),
