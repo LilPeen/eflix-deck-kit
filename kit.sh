@@ -115,7 +115,23 @@ if has romm; then
     addr=$(z --entry --width=460 --text="E-Flix Games address\n(the site where you play games in the browser, e.g. something.com):") || addr=""
     addr=$(echo "$addr" | tr -d '[:space:]'); addr=${addr%/}; addr=${addr%/api}
     [ -n "$addr" ] && [[ "$addr" != http* ]] && addr="https://$addr"
-    if [ -n "$addr" ]; then printf 'ROMM_URL=%s/api\nWEB_URL=%s\n' "$addr" "$addr" >> "$C"; fi
+    if [ -n "$addr" ]; then
+      # the site can name a direct download address (no CDN in between); use it for the API and game downloads
+      direct=$(curl -fsSL -m 10 "$addr/eflix-deck.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("api",""))' 2>/dev/null)
+      if [[ "$direct" == https://* ]]; then
+        printf 'ROMM_URL=%s\nWEB_URL=%s\nESDE_LIBRARY=1\n' "$direct" "$addr" >> "$C"
+      else
+        printf 'ROMM_URL=%s/api\nWEB_URL=%s\n' "$addr" "$addr" >> "$C"
+      fi
+    fi
+  fi
+  # Decks set up before the direct address existed: switch them over once
+  if grep -q '^WEB_URL=.' "$C" && ! grep -q '^ESDE_LIBRARY=' "$C"; then
+    w=$(grep -oP '^WEB_URL=\K.*' "$C" | tail -1)
+    direct=$(curl -fsSL -m 10 "$w/eflix-deck.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("api",""))' 2>/dev/null)
+    if [[ "$direct" == https://* ]]; then
+      sed -i "s#^ROMM_URL=.*#ROMM_URL=$direct#" "$C"; echo 'ESDE_LIBRARY=1' >> "$C"
+    fi
   fi
   if ! grep -q '^ROMM_URL=.' "$C"; then
     SKIP+=("Save sync skipped: no E-Flix Games address entered (run the kit again to add it)")
