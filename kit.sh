@@ -152,7 +152,7 @@ if has tidy; then
   for f in "$HOME"/Desktop/*; do
     [ -e "$f" ] || continue
     case "$(basename "$f")" in
-      Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Optimizer.desktop"|EmuDeck.desktop) ;;
+      Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Optimizer.desktop"|"E-Flix Deck Kit.desktop"|EmuDeck.desktop) ;;
       *) mkdir -p "$H/Desktop"; mv -n "$f" "$H/Desktop/"; moved=1;;
     esac
   done
