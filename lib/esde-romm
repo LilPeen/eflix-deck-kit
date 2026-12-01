@@ -1,0 +1,704 @@
+#!/usr/bin/env python3
+"""E-Flix: show the whole RomM library in ES-DE and download a game the first time it is started (2026-12-01).
+
+  esde-romm setup     wrappers + ES-DE find rules (launch -> fetch -> save sync -> emulator -> save sync),
+                      hide non-game folders (emulators, remoteplay)
+  esde-romm stubs     placeholder files for every RomM game not on the Deck + gamelist entries + covers
+  esde-romm fetch ARGS  (called by the wrappers) a placeholder among ARGS -> download the real game first
+  esde-romm status
+
+A placeholder is a tiny file with the game's real name that starts with MAGIC. Multi-file games (cue/bin) get
+"<name>.m3u"; their discs download to <system>/.eflix-discs/<name>/ and the m3u is rewritten to point at them.
+Only placeholders are ever deleted by this tool; downloaded games stay until you delete them.
+"""
+import html, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+
+E = os.path.expanduser('~/.local/share/eflix')
+sys.path.insert(0, E)
+from importlib.machinery import SourceFileLoader
+ds = SourceFileLoader('decksync', os.path.join(E, 'decksync')).load_module()
+
+HOME = ds.HOME
+ROMS = ds.ROMS
+ESDE = os.path.join(HOME, 'ES-DE')
+MAGIC = b'#EFLIX-ROMM-PLACEHOLDER'
+STATE = os.path.join(ds.D, 'esde.json')
+LOGF = ds.LOG
+CLOUD = '☁ Not on this Deck yet: starting it downloads it first (%s).\n\n'
+
+# RomM platform fs_slug -> ES-DE system folder (only systems the Deck can play)
+SYSTEMS = {
+    'c64': 'c64', 'arcade': 'arcade', 'psx': 'psx', 'nes': 'nes', 'genesis': 'genesis', 'atari2600': 'atari2600',
+    'gba': 'gba', 'snes': 'snes', 'amiga': 'amiga', 'sms': 'mastersystem', 'gb': 'gb', 'gbc': 'gbc',
+    'neogeoaes': 'neogeo', 'tg16': 'pcengine', 'n64': 'n64', 'saturn': 'saturn', 'colecovision': 'colecovision',
+    'intellivision': 'intellivision', 'atari7800': 'atari7800', 'nds': 'nds', 'g-and-w': 'gameandwatch',
+    'segacd': 'segacd', 'sega32': 'sega32x', 'ps2': 'ps2', 'turbografx-cd': 'pcenginecd', 'vectrex': 'vectrex',
+    'dc': 'dreamcast', 'ngc': 'gc', 'psp': 'psp', 'wii': 'wii', 'zxs': 'zxspectrum', 'supergrafx': 'supergrafx',
+    '3ds': 'n3ds', 'switch': 'switch', 'gamegear': 'gamegear', 'n3ds': 'n3ds', 'model2': 'model2/roms',
+}
+M3U_OK = {'psx', 'saturn', 'segacd', 'dreamcast', 'pcenginecd', 'ps2', 'amiga', 'c64'}
+DISC_EXT = ('.cue', '.chd', '.gdi', '.ccd', '.iso', '.cdi', '.mds', '.toc', '.pbp')
+
+# ES-DE emulator find-rule name -> how to start the real emulator
+FLATPAK = {'RETROARCH': 'org.libretro.RetroArch', 'DOLPHIN': 'org.DolphinEmu.dolphin-emu', 'PPSSPP': 'org.ppsspp.PPSSPP',
+           'MELONDS': 'net.kuribo64.melonDS', 'SCUMMVM': 'org.scummvm.ScummVM', 'XEMU': 'app.xemu.xemu',
+           'PRIMEHACK': 'io.github.shiiion.primehack', 'SUPERMODEL': 'com.supermodel3.Supermodel'}
+APPIMAGE = {'EDEN': 'Eden*.AppImage', 'PCSX2': 'pcsx2-Qt*.AppImage', 'DUCKSTATION': 'DuckStation*.AppImage',
+            'CEMU': 'Cemu*.AppImage', 'RPCS3': 'rpcs3*.AppImage', 'AZAHAR': 'azahar*.AppImage'}
+
+
+def log(m):
+    ds.log('esde: ' + m)
+
+
+def load(p, d):
+    return ds.load(p, d)
+
+
+def is_stub(p):
+    try:
+        if os.path.getsize(p) > 4096:
+            return False
+        with open(p, 'rb') as f:
+            return f.read(len(MAGIC)) == MAGIC
+    except OSError:
+        return False
+
+
+def stub_rid(p):
+    m = re.search(rb'rom=(\d+)', open(p, 'rb').read())
+    return int(m.group(1)) if m else None
+
+
+def esde_running():
+    return subprocess.run(['pgrep', '-f', 'ES-DE.AppImage|/es-de$|es-de --'], capture_output=True).returncode == 0
+
+
+def gb(n):
+    return '%.1f GB' % (n / 1e9) if n >= 1e9 else '%d MB' % max(1, n / 1e6)
+
+
+def base_url():
+    return ds.LAN_ROMM if ds.at_home() else ds.ROMM
+
+
+# ---------------- setup ----------------
+def find_real(name):
+    import glob
+    if name in APPIMAGE:
+        g = sorted(glob.glob(os.path.join(HOME, 'Applications', APPIMAGE[name])))
+        return ['"%s"' % g[0]] if g else None
+    if name in FLATPAK:
+        for p in (os.path.join(HOME, '.local/share/flatpak/exports/bin', FLATPAK[name]),
+                  '/var/lib/flatpak/exports/bin/' + FLATPAK[name]):
+            if os.path.exists(p):
+                return ['"%s"' % p]
+    return None
+
+
+def write_if_changed(p, s):
+    old = open(p).read() if os.path.exists(p) else None
+    if old == s:
+        return
+    if old is not None and not os.path.exists(p + '.bak-eflix'):
+        shutil.copy2(p, p + '.bak-eflix')
+    open(p + '.tmp', 'w').write(s); os.replace(p + '.tmp', p)
+
+
+def setup():
+    wd = os.path.join(E, 'esde-bin')
+    os.makedirs(wd, exist_ok=True)
+    rules = []
+    for name in list(APPIMAGE) + list(FLATPAK):
+        real = find_real(name)
+        if not real:
+            continue
+        w = os.path.join(wd, name.lower())
+        with open(w, 'w') as f:
+            f.write('#!/bin/bash\n# E-Flix wrapper for ES-DE (esde-romm setup): fetch placeholder -> save sync -> emulator\n'
+                    'E="$HOME/.local/share/eflix"\n'
+                    '/usr/bin/python3 "$E/esde-romm" fetch "$@" || exit 1\n'
+                    '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
+                    '%s "$@"; rc=$?\n'
+                    '"$E/decksync" post "$@" </dev/null >/dev/null 2>&1\n'
+                    'exit $rc\n' % ' '.join(real))
+        os.chmod(w, 0o755)
+        rules.append('    <emulator name="%s">\n        <rule type="staticpath">\n            <entry>%s</entry>\n'
+                     '        </rule>\n    </emulator>\n' % (name, w))
+    # put our rules at the top of ES-DE's custom find rules (custom rules win over the bundled ones)
+    fr = os.path.join(ESDE, 'custom_systems', 'es_find_rules.xml')
+    s = open(fr).read() if os.path.exists(fr) else '<?xml version="1.0"?>\n<ruleList>\n</ruleList>\n'
+    s = re.sub(r'\s*<!-- >>> eflix -->.*?<!-- <<< eflix -->', '', s, flags=re.S)
+    # drop EmuDeck's own rules for emulators we wrap (first match wins, ours must be the only one)
+    for name in [r.split('"')[1] for r in rules]:
+        s = re.sub(r'\s*<emulator name="%s">.*?</emulator>' % name, '', s, flags=re.S)
+    block = '\n    <!-- >>> eflix -->\n' + ''.join(rules) + '    <!-- <<< eflix -->'
+    s = re.sub(r'(<ruleList>)', r'\1' + block.replace('\\', '\\\\'), s, count=1)
+    write_if_changed(fr, s)
+    # hide folders that hold apps, not games
+    hide = os.path.join(E, 'esde-empty')
+    os.makedirs(hide, exist_ok=True)
+    sysf = os.path.join(ESDE, 'custom_systems', 'es_systems.xml')
+    s = open(sysf).read()
+    s = re.sub(r'\s*<!-- >>> eflix -->.*?<!-- <<< eflix -->', '', s, flags=re.S)
+    extra = ''
+    for name, full in (('emulators', 'Emulators'), ('remoteplay', 'Remote Play'), ('desktop', 'Desktop'),
+                       ('steam', 'Steam'), ('ports', 'Ports'), ('epic', 'Epic')):
+        if re.search(r'<name>%s</name>' % name, s):
+            continue
+        extra += ('  <system>\n    <name>%s</name>\n    <fullname>%s</fullname>\n    <path>%s</path>\n'
+                  '    <extension>.eflix-hidden</extension>\n    <command>true</command>\n    <platform>%s</platform>\n'
+                  '    <theme>%s</theme>\n  </system>\n' % (name, full, hide, name, name))
+    s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
+    write_if_changed(sysf, s)
+    print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
+
+
+# ---------------- theme + ES-DE settings ----------------
+THEMES = {'canvas-es-de': 'https://github.com/Siddy212/canvas-es-de.git',
+          'art-book-next-es-de': 'https://github.com/anthonycaccese/art-book-next-es-de.git',
+          'epic-noir-next-es-de': 'https://github.com/anthonycaccese/epic-noir-next-es-de.git'}
+
+
+def theme():
+    """Install the themes (git, shallow) and set Canvas + games-only settings. ES-DE must be closed."""
+    td = os.path.join(ESDE, 'themes')
+    os.makedirs(td, exist_ok=True)
+    for name, url in THEMES.items():
+        if not os.path.isdir(os.path.join(td, name)):
+            subprocess.run(['git', 'clone', '-q', '--depth', '1', url, os.path.join(td, name)])
+    sf = os.path.join(ESDE, 'settings', 'es_settings.xml')
+    if not os.path.exists(sf):
+        print('ES-DE has not been started yet; start it once, then run: esde-romm theme'); return
+    if esde_running():
+        print('close ES-DE first'); return
+    s = open(sf).read()
+    want = [('string', 'Theme', 'canvas-es-de'), ('string', 'ThemeSet', 'canvas-es-de'),
+            ('string', 'ThemeVariant', 'carousel-grid-detailed'), ('bool', 'ShowHiddenFiles', 'false'),
+            ('string', 'CollectionSystemsAuto', 'favorites,lastplayed'),
+            ('string', 'CollectionSystemsCustom', 'On this Deck')]
+    for kind, name, val in want:
+        tag = '<%s name="%s" value="%s" />' % (kind, name, val)
+        pat = r'<%s name="%s" value="[^"]*" />' % (kind, name)
+        s = re.sub(pat, tag, s) if re.search(pat, s) else s.rstrip() + '\n' + tag + '\n'
+    write_if_changed(sf, s)
+    print('theme: Canvas set')
+
+
+# ---------------- placeholders ----------------
+def all_roms():
+    plats = {p['fs_slug']: p for p in ds.api('GET', '/platforms')}
+    for slug, folder in SYSTEMS.items():
+        p = plats.get(slug)
+        if not p or not p.get('rom_count'):
+            continue
+        off = 0
+        while True:
+            r = ds.api('GET', '/roms?' + urllib.parse.urlencode({'platform_ids': p['id'], 'limit': 500, 'offset': off}),
+                       timeout=120)
+            items = r.get('items', []) if isinstance(r, dict) else r
+            for it in items:
+                yield folder, it
+            off += 500
+            if not isinstance(r, dict) or off >= (r.get('total') or 0):
+                break
+
+
+def stub_name(folder, it):
+    """Local file name for this game, or None when it cannot be a placeholder."""
+    fn = it['fs_name']
+    if it.get('has_multiple_files'):
+        return (fn + '.m3u') if folder in M3U_OK else None
+    if it.get('has_nested_single_file'):
+        return None
+    return fn
+
+
+def existing_names(d):
+    """Top-level names already in a system folder, with and without extension."""
+    out = set()
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            out.add(f); out.add(os.path.splitext(f)[0])
+    return out
+
+
+def gamelist_add(folder, entries):
+    """Add <game> entries for new placeholders; keeps everything ES-DE (or you) already wrote."""
+    gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
+    os.makedirs(gd, exist_ok=True)
+    gp = os.path.join(gd, 'gamelist.xml')
+    s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
+        '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
+    have = set(html.unescape(x) for x in re.findall(r'<path>([^<]*)</path>', s))
+    add = []
+    for rel, it in entries:
+        if './' + rel in have:
+            continue
+        desc = CLOUD % gb(it.get('fs_size_bytes') or 0) + (it.get('summary') or '')
+        date = it.get('first_release_date')
+        rd = time.strftime('%Y%m%dT000000', time.gmtime(date / 1000 if date > 1e11 else date)) if date else ''
+        add.append('\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n\t\t<desc>%s</desc>\n%s\t</game>\n' % (
+            html.escape(rel, quote=False), html.escape(it.get('name') or it['fs_name'], quote=False),
+            html.escape(desc, quote=False), ('\t\t<releasedate>%s</releasedate>\n' % rd) if rd else ''))
+    if not add:
+        return 0
+    if '</gameList>' not in s:
+        s += '<gameList>\n</gameList>\n'
+    s = s.replace('</gameList>', ''.join(add) + '</gameList>', 1)
+    tmp = gp + '.tmp'
+    open(tmp, 'w', encoding='utf-8').write(s)
+    os.replace(tmp, gp)
+    return len(add)
+
+
+def gamelist_mark_local(folder, rels):
+    """Drop the 'not on this Deck' line for games that are now downloaded."""
+    gp = os.path.join(ESDE, 'gamelists', folder.split('/')[0], 'gamelist.xml')
+    if not rels or not os.path.exists(gp):
+        return
+    s = open(gp, encoding='utf-8', errors='replace').read()
+    pat = re.escape(html.escape(CLOUD.split('(')[0], quote=False))
+    n = 0
+    for rel in rels:
+        m = re.search(r'<path>\./%s</path>(.*?)</game>' % re.escape(html.escape(rel, quote=False)), s, re.S)
+        if m and re.search(pat, m.group(1)):
+            body = re.sub(pat + r'[^<]*?\)\.\n\n', '', m.group(1), count=1)
+            s = s[:m.start(1)] + body + s[m.end(1):]; n += 1
+    if n:
+        open(gp + '.tmp', 'w', encoding='utf-8').write(s); os.replace(gp + '.tmp', gp)
+
+
+FIRST = ['switch', 'n64', 'snes', 'gba', 'psx', 'ps2', 'gc', 'wii', 'nes', 'genesis', 'nds', 'n3ds', 'psp', 'dreamcast',
+         'saturn', 'gb', 'gbc', 'mastersystem', 'segacd', 'sega32x', 'pcengine', 'neogeo', 'arcade']
+
+
+def covers(todo, budget_s=2400):
+    from concurrent.futures import ThreadPoolExecutor
+    media = ds.emudeck_path('esdeMediaPath', '') or os.path.join(ds.EMU, 'tools/downloaded_media')
+    base = base_url()[:-4]
+    t0 = time.time()
+    todo = sorted(todo, key=lambda x: FIRST.index(x[0]) if x[0] in FIRST else 99)
+    todo = [(f, st_, u) for f, st_, u in todo
+            if not os.path.exists(os.path.join(media, f.split('/')[0], 'covers', st_ + '.png'))]
+
+    def one(job):
+        folder, stem, url = job
+        if time.time() - t0 > budget_s:
+            return 0
+        d = os.path.join(media, folder.split('/')[0], 'covers')
+        dest = os.path.join(d, stem + '.png')
+        os.makedirs(d, exist_ok=True)
+        try:
+            u = base + url.split('?')[0]
+            with urllib.request.urlopen(urllib.request.Request(urllib.parse.quote(u, safe=':/'), headers=ds.UA),
+                                        timeout=20) as r:
+                b = r.read()
+            if b[:4] == b'\x89PNG' or b[:3] == b'\xff\xd8\xff':
+                open(dest + '.tmp', 'wb').write(b); os.replace(dest + '.tmp', dest); return 1
+        except Exception:
+            pass
+        return 0
+    with ThreadPoolExecutor(8) as ex:
+        return sum(ex.map(one, todo))
+
+
+LIBRARY_BROWSE = ds.ECONF.get('ESDE_LIBRARY', '0') == '1'   # whole RomM library in ES-DE (needs RomM downloads)
+
+
+def stubs():
+    if not LIBRARY_BROWSE:
+        collection(); return
+    if not ds.sd_ready() or not os.path.exists(ds.TOKEN) or not ds.online(4):
+        return
+    st = load(STATE, {})
+    want = {}           # abs placeholder path -> rom id
+    per_folder = {}
+    cover_todo = []
+    names = {}
+    for folder, it in all_roms():
+        name = stub_name(folder, it)
+        if not name:
+            continue
+        d = os.path.join(ROMS, folder)
+        if not os.path.isdir(d):
+            continue
+        p = os.path.join(d, name)
+        nm = names.setdefault(folder, {})
+        nm[it['fs_name']] = it['id']; nm[os.path.splitext(name)[0]] = it['id']
+        nm[it.get('fs_name_no_ext') or os.path.splitext(it['fs_name'])[0]] = it['id']
+        per_folder.setdefault(folder, []).append((name, it))
+        want[p] = it['id']
+        if it.get('path_cover_small'):
+            cover_todo.append((folder, os.path.splitext(name)[0], it['path_cover_small']))
+    made = removed = 0
+    for folder, items in per_folder.items():
+        d = os.path.join(ROMS, folder)
+        have = existing_names(d)
+        new = []
+        for name, it in items:
+            p = os.path.join(d, name)
+            real_there = (name in have or os.path.splitext(name)[0] in have or it['fs_name'] in have) and not \
+                (os.path.exists(p) and is_stub(p))
+            if real_there or os.path.exists(p):
+                if not real_there:
+                    new.append((name, it))   # placeholder exists: still make sure it is in the gamelist
+                continue
+            with open(p, 'wb') as f:
+                f.write(MAGIC + b'\nrom=%d\n' % it['id'] + b'This game is in E-Flix Games (RomM). Start it in ES-DE '
+                        b'and the Deck downloads it first.\n')
+            made += 1
+            new.append((name, it))
+        st.setdefault('placeholders', {})
+        if not esde_running():
+            gamelist_add(folder, new)
+    # placeholders whose game left RomM
+    for folder in SYSTEMS.values():
+        d = os.path.join(ROMS, folder)
+        if not os.path.isdir(d):
+            continue
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if p not in want and os.path.isfile(p) and is_stub(p):
+                os.remove(p); removed += 1
+    downloaded = st.get('downloaded', {})
+    if not esde_running():
+        by = {}
+        for p, folder in list(downloaded.items()):
+            by.setdefault(folder, []).append(os.path.relpath(p, os.path.join(ROMS, folder)))
+        for folder, rels in by.items():
+            gamelist_mark_local(folder, rels)
+        downloaded = {}
+    st['downloaded'] = downloaded
+    st['names'] = names
+    st['placeholders_at'] = time.strftime('%F %T')
+    st['placeholder_count'] = sum(1 for p in want if os.path.exists(p) and is_stub(p))
+    ds.save_json(STATE, st)
+    nc = covers(cover_todo)
+    log('placeholders: %d new, %d removed, %d total, %d covers fetched' % (made, removed, st['placeholder_count'], nc))
+    collection()
+
+
+def collection():
+    """ES-DE custom collection 'On this Deck' = every real (downloaded) game."""
+    out = []
+    for folder in sorted(set(SYSTEMS.values())):
+        d = os.path.join(ROMS, folder)
+        if not os.path.isdir(d):
+            continue
+        for f in sorted(os.listdir(d)):
+            p = os.path.join(d, f)
+            if f.startswith('.') or f.endswith('.txt') or not os.path.isfile(p) or is_stub(p):
+                continue
+            out.append(p)
+    cd = os.path.join(ESDE, 'collections')
+    os.makedirs(cd, exist_ok=True)
+    open(os.path.join(cd, 'custom-On this Deck.cfg'), 'w').write(''.join(x + '\n' for x in out))
+
+
+# ---------------- fetch on launch ----------------
+class Progress:
+    def __init__(self, title):
+        self.p, self.t = None, time.time()
+        try:
+            self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + title,
+                                       '--percentage=0', '--auto-close', '--width=520'],
+                                      stdin=subprocess.PIPE, text=True,
+                                      env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
+        except Exception:
+            self.p = None
+
+    def cancelled(self):
+        if self.p is None or self.p.poll() is None:
+            return False
+        if self.p.returncode != 1 or time.time() - self.t < 2:
+            self.p = None      # no screen for the progress window: keep downloading without it
+            return False
+        return True            # Cancel pressed
+
+    def set(self, pct, text):
+        if self.p and self.p.poll() is None:
+            try:
+                self.p.stdin.write('%d\n# %s\n' % (pct, text)); self.p.stdin.flush()
+            except Exception:
+                pass
+
+    def close(self):
+        if self.p and self.p.poll() is None:
+            try:
+                self.p.stdin.write('100\n'); self.p.stdin.close()
+            except Exception:
+                pass
+
+
+def error(msg):
+    log('fetch: ' + msg)
+    try:
+        subprocess.run(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg], timeout=600)
+    except Exception:
+        pass
+
+
+def fetch(args):
+    path = ds.find_rom(args)
+    if not path or not os.path.isfile(path) or not is_stub(path):
+        return 0
+    rid = stub_rid(path)
+    folder = os.path.relpath(os.path.dirname(path), ROMS)
+    if not rid or not os.path.exists(ds.TOKEN) or not ds.online(4):
+        error('This game is not on the Deck yet and E-Flix Games cannot be reached right now.\n'
+              'Connect to Wi-Fi and try again.')
+        return 1
+    rom = ds.api('GET', '/roms/%d' % rid)
+    files = [f for f in rom.get('files') or []]
+    total = sum(f.get('file_size_bytes') or 0 for f in files)
+    if shutil.disk_usage(ROMS).free - total < 5e9:
+        error('Not enough space on the SD card for %s (%s).' % (rom.get('name'), gb(total)))
+        return 1
+    multi = path.endswith('.m3u') and rom.get('has_multiple_files')
+    dest_root = os.path.join(ROMS, folder, '.eflix-discs') if multi else os.path.dirname(path)
+    base = base_url()
+    tok = open(ds.TOKEN).read().strip()
+    pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)))
+    done, t0, got = 0, time.time(), []
+    try:
+        for f in files:
+            rel = os.path.relpath(os.path.join(f['file_path'], f['file_name']), rom['fs_path'])
+            if rel.startswith('..'):
+                continue
+            dest = os.path.join(dest_root, rel) if multi else os.path.join(dest_root, '.' + os.path.basename(path) + '.part')
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            url = base + '/roms/%d/content/%s?file_ids=%d' % (rid, urllib.parse.quote(f['file_name']), f['id'])
+            req = urllib.request.Request(url, headers=dict(ds.UA, Authorization='Bearer ' + tok))
+            part = dest + ('.part' if multi else '')
+            with urllib.request.urlopen(req, timeout=120) as r, open(part, 'wb') as out:
+                while True:
+                    b = r.read(4 << 20)
+                    if not b:
+                        break
+                    out.write(b); done += len(b)
+                    if pr.cancelled():
+                        raise KeyboardInterrupt
+                    el = max(0.5, time.time() - t0)
+                    pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
+                        rom.get('name'), gb(done), gb(total), done / 1e6 / el))
+            if multi:
+                os.replace(part, dest); got.append(dest)
+            else:
+                got.append(part)
+    except KeyboardInterrupt:
+        for g in got + [p for p in [locals().get('part')] if p]:
+            try:
+                os.remove(g)
+            except OSError:
+                pass
+        log('fetch: %s cancelled' % rom.get('name'))
+        return 1
+    except Exception as ex:
+        pr.close()
+        error('Download of %s failed:\n%s' % (rom.get('name'), str(ex)[:200]))
+        return 1
+    if multi:
+        discs = sorted(g for g in got if g.lower().endswith(DISC_EXT) and not g.lower().endswith('.iso') or
+                       g.lower().endswith('.iso'))
+        cues = [g for g in discs if g.lower().endswith(('.cue', '.chd', '.gdi', '.ccd', '.cdi', '.pbp'))] or discs
+        if not cues:
+            error('%s downloaded but no disc file was found in it.' % rom.get('name'))
+            return 1
+        with open(path, 'w') as m:
+            m.write(''.join(os.path.relpath(c, os.path.dirname(path)) + '\n' for c in cues))
+    else:
+        os.replace(got[0], path)
+    pr.close()
+    st = load(STATE, {})
+    st.setdefault('downloaded', {})[path] = folder
+    st['freed'] = [r for r in st.get('freed', []) if r != rid]
+    ds.save_json(STATE, st)
+    # let save sync know this game now (index matches by name)
+    s2 = ds.load(ds.STATE, {})
+    s2.setdefault('index', {})[path] = rid
+    ds.save_json(ds.STATE, s2)
+    log('fetch: downloaded %s (%s, %.0f MB/s)' % (rom.get('name'), gb(total), total / 1e6 / max(1, time.time() - t0)))
+    return 0
+
+
+# ---------------- free up space ----------------
+def _size(p):
+    if os.path.isdir(p):
+        return sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(p) for f in fs)
+    return os.path.getsize(p) if os.path.exists(p) else 0
+
+
+def _played():
+    """{abs rom path: (last played epoch, play count)} from ES-DE gamelists."""
+    out = {}
+    for folder in set(SYSTEMS.values()):
+        sysname = folder.split('/')[0]
+        gp = os.path.join(ESDE, 'gamelists', sysname, 'gamelist.xml')
+        if not os.path.exists(gp):
+            continue
+        for g in re.findall(r'<game>(.*?)</game>', open(gp, encoding='utf-8', errors='replace').read(), re.S):
+            m = re.search(r'<path>\./([^<]*)</path>', g)
+            if not m:
+                continue
+            lp = re.search(r'<lastplayed>(\d{8}T\d{6})</lastplayed>', g)
+            pc = re.search(r'<playcount>(\d+)</playcount>', g)
+            t = time.mktime(time.strptime(lp.group(1), '%Y%m%dT%H%M%S')) if lp else 0
+            out[os.path.join(ROMS, folder, html.unescape(m.group(1)))] = (t, int(pc.group(1)) if pc else 0)
+    return out
+
+
+def local_games():
+    """Every real (downloaded) game: dicts with path, folder, name, size, rid, last, plays."""
+    st = load(STATE, {})
+    names = st.get('names', {})
+    dsst = ds.load(ds.STATE, {})
+    idx = dsst.get('index', {})
+    saves = dsst.get('games', {})
+    played = _played()
+    out = []
+    for folder in sorted(set(SYSTEMS.values())):
+        d = os.path.join(ROMS, folder)
+        if not os.path.isdir(d):
+            continue
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if f.startswith('.') or f.lower().endswith(('.txt', '.xml', '.cfg', '.ini', '.sh')) or is_stub(p):
+                continue
+            if os.path.isdir(p) and folder not in ('switch', 'ps3', 'wiiu', 'scummvm'):
+                continue
+            size = _size(p)
+            if p.endswith('.m3u'):
+                for ln in open(p, errors='replace').read().splitlines():
+                    if ln.strip():
+                        disc = os.path.normpath(os.path.join(d, ln.strip()))
+                        size += _size(os.path.dirname(disc)) if '.eflix-discs' in disc else 0
+                        break
+            if size < 1024:
+                continue
+            stem = os.path.splitext(f)[0]
+            rid = idx.get(p) or names.get(folder, {}).get(f) or names.get(folder, {}).get(stem)
+            t, n = played.get(p, (0, 0))
+            rec = saves.get(str(rid), {}) if rid else {}
+            t = max(t, rec.get('at', 0) or 0)
+            out.append({'path': p, 'folder': folder, 'name': stem, 'size': size, 'rid': rid, 'last': t, 'plays': n,
+                        'added': os.path.getmtime(p)})
+    return out
+
+
+def free():
+    games = local_games()
+    if not games:
+        error('No downloaded games found on the SD card.'); return
+    now = time.time()
+    DAY = 86400
+
+    def suggest(g):
+        if not g['rid']:
+            return False                      # only copy is here: never pre-tick
+        if g['last']:
+            return now - g['last'] > 30 * DAY
+        return now - g['added'] > 14 * DAY    # downloaded 2+ weeks ago and never started
+
+    games.sort(key=lambda g: (not suggest(g), -g['size']))
+    rows = []
+    for i, g in enumerate(games):
+        when = ('never' if not g['last'] else
+                'today' if now - g['last'] < DAY else '%d days ago' % ((now - g['last']) // DAY))
+        sysname = g['folder'].split('/')[0]
+        rows += ['TRUE' if suggest(g) else 'FALSE', str(i), g['name'][:60], sysname, gb(g['size']), when,
+                 'yes' if g['rid'] else 'NO - only copy']
+    free_now = shutil.disk_usage(ROMS).free
+    sug = [g for g in games if suggest(g)]
+    text = ('SD card: %s free.  Ticked = not played in 30+ days (or never started).\n'
+            'Removed games turn back into download-on-start entries in ES-DE. Saves are kept.' % gb(free_now))
+    if sug:
+        text += '\nTicked now frees %s.' % gb(sum(g['size'] for g in sug))
+    try:
+        r = subprocess.run(['zenity', '--list', '--checklist', '--title=E-Flix: Free up space', '--width=1100',
+                            '--height=760', '--text=' + text, '--column=Remove', '--column=#', '--column=Game',
+                            '--column=System', '--column=Size', '--column=Last played', '--column=In E-Flix Games',
+                            '--hide-column=2', '--print-column=2', '--separator=|', '--ok-label=Remove ticked',
+                            '--cancel-label=Close'] + rows, capture_output=True, text=True)
+    except FileNotFoundError:
+        print('zenity missing'); return
+    if r.returncode != 0 or not r.stdout.strip():
+        return
+    pick = [games[int(x)] for x in r.stdout.strip().split('|') if x.strip().isdigit()]
+    if not pick:
+        return
+    total = sum(g['size'] for g in pick)
+    only = [g for g in pick if not g['rid']]
+    q = 'Remove %d game(s) and free %s?\n\n%s' % (len(pick), gb(total), '\n'.join(
+        '  %s (%s)' % (g['name'][:50], gb(g['size'])) for g in pick[:15]) + ('\n  ...' if len(pick) > 15 else ''))
+    if only:
+        q += '\n\nWARNING: %d of these are NOT in E-Flix Games and will be gone for good.' % len(only)
+    if subprocess.run(['zenity', '--question', '--title=E-Flix: Free up space', '--width=520', '--text=' + q,
+                       '--ok-label=Remove', '--cancel-label=Keep them']).returncode != 0:
+        return
+    remove_games(pick)
+    subprocess.run(['zenity', '--info', '--title=E-Flix: Free up space', '--width=420',
+                    '--text=Done. SD card now has %s free.' % gb(shutil.disk_usage(ROMS).free)])
+
+
+def remove_games(pick):
+    st = load(STATE, {})
+    dsst = ds.load(ds.STATE, {})
+    lib = dsst.get('library', {})
+    freed = set(st.get('freed', []))
+    for g in pick:
+        p = g['path']
+        try:
+            if p.endswith('.m3u'):
+                for ln in open(p, errors='replace').read().splitlines():
+                    disc = os.path.normpath(os.path.join(os.path.dirname(p), ln.strip())) if ln.strip() else ''
+                    if '.eflix-discs' in disc and os.path.isdir(os.path.dirname(disc)):
+                        shutil.rmtree(os.path.dirname(disc), ignore_errors=True)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+            elif os.path.exists(p):
+                os.remove(p)
+            for k in [k for k in lib if k == p or k.startswith(p + os.sep)]:
+                lib.pop(k, None)
+            if g['rid']:
+                name = os.path.basename(p) if not os.path.isdir(p) else os.path.basename(p)
+                with open(p, 'wb') as f:
+                    f.write(MAGIC + b'\nrom=%d\n' % g['rid'] + b'This game is in E-Flix Games (RomM). Start it in '
+                            b'ES-DE and the Deck downloads it first.\n')
+                freed.add(g['rid'])
+            st.get('downloaded', {}).pop(p, None)
+            log('free: removed %s (%s)' % (g['name'], gb(g['size'])))
+        except OSError as ex:
+            log('free: %s: %s' % (g['name'], ex))
+    st['freed'] = sorted(freed)
+    ds.save_json(STATE, st)
+    dsst['library'] = lib
+    ds.save_json(ds.STATE, dsst)
+    collection()
+
+
+def free_list():
+    for g in sorted(local_games(), key=lambda g: g['last']):
+        print('%-50s %-12s %9s  last=%s plays=%d rid=%s' % (g['name'][:50], g['folder'], gb(g['size']),
+              time.strftime('%F', time.localtime(g['last'])) if g['last'] else 'never', g['plays'], g['rid']))
+
+
+
+def status():
+    st = load(STATE, {})
+    print(json.dumps({k: (len(v) if isinstance(v, (dict, list)) else v) for k, v in st.items()}, indent=1))
+
+
+if __name__ == '__main__':
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    if cmd == 'fetch':
+        try:
+            sys.exit(fetch(sys.argv[2:]))
+        except SystemExit:
+            raise
+        except Exception as ex:   # never leave the person stuck: if fetch itself breaks, try to launch anyway
+            log('fetch: error %s' % str(ex)[:200]); sys.exit(0)
+    if cmd in ('stubs', 'setup') and not ds.sd_ready():
+        sys.exit(0)
+    {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,
+     'free-list': free_list, 'theme': theme}[cmd]()

@@ -1,0 +1,8 @@
+[Unit]
+Description=E-Flix: refresh the RomM library in ES-DE every 3 h
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=3h
+Persistent=true
+[Install]
+WantedBy=timers.target

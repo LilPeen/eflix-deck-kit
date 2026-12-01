@@ -43,6 +43,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   TRUE games   "E-Optimizer: best settings for every game you have installed (+ a desktop button for new games)" \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
+  FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, games only, save sync from ES-DE, View+Menu quits to the list, 'Free Up Space', Emulation tab in Steam" \
   FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
   FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
@@ -217,6 +218,41 @@ if has emudeck; then
   fi
   has romm && "$E/decksync-hooks.sh" || true
   DONE+=("EmuDeck installer opened")
+fi
+
+# ---------- ES-DE makeover (after EmuDeck) ----------
+if has esde; then
+  install -m755 "$K/lib/decksync.py" "$E/decksync"            # wrappers call it (save sync is idle until paired)
+  install -m755 "$K/lib/decksync-hooks.sh" "$E/decksync-hooks.sh"
+  install -m755 "$K/lib/esde-romm" "$E/esde-romm"
+  install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
+  install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"
+  mkdir -p "$E/art/esde"; cp "$K"/art/esde/* "$E/art/esde/"
+  if ! ls "$HOME"/Applications/ES-DE*.AppImage >/dev/null 2>&1 || [ ! -f "$HOME/ES-DE/custom_systems/es_find_rules.xml" ]; then
+    SKIP+=("ES-DE makeover: install EmuDeck and open ES-DE once, then run the kit again")
+  else
+    pkill -f 'ES-DE.AppImage' 2>/dev/null; sleep 1
+    python3 "$E/esde-romm" setup && python3 "$E/esde-romm" theme
+    # Eden: View+Menu (Minus+Plus) quits back to ES-DE
+    QC="$HOME/.config/eden/qt-config.ini"
+    [ -f "$QC" ] && sed -i 's/^Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=.*/Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=Minus+Plus/' "$QC"
+    cp "$K"/units/esde-romm.service "$K"/units/esde-romm.timer "$K"/units/esde-romm-setup.path "$K"/units/esde-romm-setup.service "$HOME/.config/systemd/user/"
+    systemctl --user daemon-reload; systemctl --user enable --now esde-romm.timer esde-romm-setup.path
+    cat > "$HOME/.local/share/applications/eflix-free-space.desktop" <<D
+[Desktop Entry]
+Name=E-Flix: Free up space
+Comment=Remove emulator games you have not played lately
+Exec=$E/esde-free.sh
+Icon=$E/art/esde/free_icon.png
+Type=Application
+Categories=Game;
+D
+    if python3 "$E/steamside.py" >/dev/null 2>&1; then
+      DONE+=("ES-DE makeover: Canvas theme, app folders hidden, 'Emulation' collection + tab in Steam, 'Free Up Space' tile")
+    else
+      DONE+=("ES-DE makeover done; Steam tiles skipped (run in Game Mode later: python3 $E/steamside.py)")
+    fi
+  fi
 fi
 
 # ---------- 2XKO (interactive, very last) ----------

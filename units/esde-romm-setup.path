@@ -1,0 +1,7 @@
+[Unit]
+Description=E-Flix: re-apply ES-DE wrappers when EmuDeck rewrites ES-DE's custom systems
+[Path]
+PathChanged=%h/ES-DE/custom_systems/es_find_rules.xml
+PathChanged=%h/ES-DE/custom_systems/es_systems.xml
+[Install]
+WantedBy=default.target

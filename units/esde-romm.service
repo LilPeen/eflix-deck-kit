@@ -1,0 +1,7 @@
+[Unit]
+Description=E-Flix: whole RomM library in ES-DE (placeholders, gamelists, covers)
+[Service]
+Type=oneshot
+Nice=10
+ExecStartPre=-/usr/bin/python3 %h/.local/share/eflix/esde-romm setup
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/esde-romm stubs

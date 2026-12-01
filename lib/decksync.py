@@ -704,6 +704,9 @@ def library():
             dest = os.path.join(ROMS, folder, rel)
             want_files[dest] = (rid, f['id'], f['file_name'], f.get('file_size_bytes') or 0)
             tops[os.path.join(ROMS, folder, rel.split(os.sep)[0])] = rid
+    # games freed with 'Free up space' (esde-romm free) stay placeholders until started again
+    freed = set(load(os.path.join(D, 'esde.json'), {}).get('freed', []))
+    want_files = {p: v for p, v in want_files.items() if v[0] not in freed}
     mine = st.get('library', {})
     # games taken out of the TV collection: remove only files this tool put there
     gone = [p for p in mine if p not in want_files]

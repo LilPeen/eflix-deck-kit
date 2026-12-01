@@ -1,0 +1,6 @@
+[Unit]
+Description=E-Flix: re-apply ES-DE wrappers
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/esde-romm setup
