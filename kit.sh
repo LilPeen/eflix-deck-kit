@@ -249,6 +249,10 @@ if has esde; then
   else
     pkill -f 'ES-DE.AppImage' 2>/dev/null; sleep 1
     python3 "$E/esde-romm" setup && python3 "$E/esde-romm" theme
+    # Dreamcast (RetroArch Flycast): one memory card per game so its save can sync
+    FO="$HOME/.var/app/org.libretro.RetroArch/config/retroarch/config/Flycast/Flycast.opt"
+    if [ -f "$FO" ]; then sed -i 's/^reicast_per_content_vmus = .*/reicast_per_content_vmus = "VMU A1"/' "$FO"
+    else mkdir -p "$(dirname "$FO")"; echo 'reicast_per_content_vmus = "VMU A1"' > "$FO"; fi
     # Eden: View+Menu (Minus+Plus) quits back to ES-DE
     QC="$HOME/.config/eden/qt-config.ini"
     [ -f "$QC" ] && sed -i 's/^Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=.*/Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=Minus+Plus/' "$QC"

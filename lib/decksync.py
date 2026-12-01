@@ -99,6 +99,8 @@ P = {
     'ngp': ('ngp', 'ra', {'core': 'mednafen_ngp'}), 'ngpc': ('ngpc', 'ra', {'core': 'mednafen_ngp'}),
     'nds': ('nds', 'raw', {'core': 'melonds', 'local': os.path.join(SAVES, 'melonds/saves/{stem}.sav')}),
     'psx': ('psx', 'raw', {'core': 'pcsx_rearmed', 'local': os.path.join(SAVES, 'duckstation/saves/{stem}_1.mcd')}),
+    # Dreamcast (RetroArch Flycast, per-game VMU A1 = reicast_per_content_vmus "VMU A1"; 2026-12-01)
+    'dreamcast': ('dc', 'raw', {'core': 'flycast', 'local': os.path.join(SAVES, 'retroarch/saves/{stem}.A1.bin')}),
     'switch': ('switch', 'zip', {'emu': 'eden', 'root': _eden_root(),
                                  'subtrees': ['nand/user/save', 'nand/system/save/8000000000000010'],
                                  'always': ['nand/system/save/8000000000000010'], 'title': 'switch'}),
@@ -604,6 +606,23 @@ def flush(st):
     save_json(STATE, st)
 
 
+def game_running(path):
+    """Is any process still running with this rom on its command line?"""
+    if not path:
+        return False
+    me = str(os.getpid())
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit() or pid == me:
+            continue
+        try:
+            cmd = open('/proc/%s/cmdline' % pid, 'rb').read().replace(b'\0', b' ').decode('utf-8', 'replace')
+        except OSError:
+            continue
+        if path in cmd and 'decksync' not in cmd and 'esde-romm' not in cmd:
+            return True
+    return False
+
+
 def sync():
     st = load(STATE, {})
     if not os.path.exists(TOKEN) or not online(4):
@@ -613,6 +632,11 @@ def sync():
             index(); st = load(STATE, {})
         except Exception as ex:
             log('index: %s' % str(ex)[:200])
+    pl = st.get('playing')
+    if pl and not game_running(pl.get('path')) and time.time() - pl.get('start', 0) > 60:
+        # quit without the post hook (e.g. STEAM > Exit Game kills everything): finish that session now
+        log('sync: %s is not running any more, syncing its save' % os.path.basename(pl.get('path') or '?'))
+        post([pl.get('path')]); st = load(STATE, {})
     if st.get('playing') and time.time() - st['playing'].get('start', 0) < 8 * 3600:
         return  # mid-game: leave saves alone
     flush(st)
