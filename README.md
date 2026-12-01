@@ -24,7 +24,7 @@ You can run it again any time. Every step checks what is already there and only 
 | Option | What you get |
 | --- | --- |
 | **Decky + plugins** (on by default) | [Decky Loader](https://decky.xyz) plus ProtonDB Badges, HowLongToBeat, SteamGridDB (artwork), TabMaster, CSS Loader and Audio Loader (themes), Game Theme Music, Storage Cleaner, Wine Cellar (Proton versions), AutoFlatpaks, Deck Settings, Lossless Scaling frame-gen (LSFG-VK), Decky-Framegen, Controller Tools and Bluetooth. Plugins come from the official Decky store and their checksums are verified. |
-| **Game settings** (on) | Installs the newest GE-Proton (checksum verified) if you have none. Steam's per-game performance settings (frame cap, refresh rate, power limit) for about 50 popular games, applied only to games you have installed. Lossless Scaling frame-gen is added to 6 heavy games if you own Lossless Scaling. A few picky games get GE-Proton. A desktop button, **E-Flix Game Settings**, redoes this after you install new games. It closes Steam for a few seconds. |
+| **E-Optimizer** (on) | Scans every game you have installed and sets Steam's per-game performance profile: frame cap, refresh rate and power limit. About 50 games use settings we tuned by hand; the rest use the best community report for your Deck model (LCD or OLED) from deckverified.games. It never overwrites a per-game profile you made yourself. Then it opens a report with what it set and the recommended in-game graphics settings for each game. Tuned games also get Lossless Scaling frame-gen (if you own it) and GE-Proton where needed; the newest GE-Proton is installed if you have none. Press the **E-Optimizer** desktop button again after installing new games. It closes Steam for a few seconds. |
 | **Epic Games** (on) | Junk-Store (your Epic library inside Steam) plus an **Epic Login** desktop button. Use it once in Desktop Mode, then open ⋯ → Decky → Junk-Store → Epic in Game Mode. |
 | **EmuDeck** | Opens EmuDeck's own installer at the end. Pick Easy Mode. |
 | **E-Flix Games save sync** | Your emulator saves (RetroArch, Dolphin, PCSX2, PPSSPP, DuckStation, melonDS, Cemu, RPCS3, Eden) sync with your E-Flix Games account when you start and quit a game, and every 15 minutes. That's the same save on your Deck, the TV and in the browser. You need an E-Flix Games account and its address (if you don't know it, this one isn't for you). The kit shows a code, and you approve it on the E-Flix Games site. Saves only; it never downloads games. |
@@ -36,10 +36,10 @@ You can run it again any time. Every step checks what is already there and only 
 - **BIOS video memory (do this once, it helps every game):** power the Deck off. Hold **Volume Up** and press **Power**, then let go when it chimes. Open **Setup Utility** → **Advanced** → **UMA Frame buffer Size** and set it to **4G**. Save and exit. The kit can't do this for you.
 - **Swap:** Tidy up sets the swap file to 4 GB (SteamOS ships 1 GB, CryoUtilities uses 16 GB). Together with zram, that works well for everything we tested.
 
-- **Lossless Scaling frame-gen:** buy [Lossless Scaling](https://store.steampowered.com/app/993090/) on Steam, install it, then open ⋯ → Decky → LSFG-VK and press **Install**. Press **E-Flix Game Settings** once more and the 6 heavy games get frame-gen.
+- **Lossless Scaling frame-gen:** buy [Lossless Scaling](https://store.steampowered.com/app/993090/) on Steam, install it, then open ⋯ → Decky → LSFG-VK and press **Install**. Press **E-Optimizer** once more and the 6 heavy games get frame-gen.
 - **Decky-Framegen:** on a game with DLSS or FSR, open ⋯ → Decky → Framegen → **Patch**, then turn on frame generation in the game's graphics menu.
 - **PS2 saves:** PCSX2 must use a *folder* memory card (Settings → Memory Cards → Create → Folder) for save sync to pick it up.
-- **Switch saves** sync with the Eden emulator.
+- **Switch (Eden):** EmuDeck no longer installs a Switch emulator, so the kit adds **Eden** when you pick EmuDeck. Eden needs **your own** `prod.keys` and firmware, dumped from your own Switch (search "dump Switch keys"). The kit does not include them and nobody here will send them. In Eden: File → Open Eden Folder → put `prod.keys` in `keys/`, then Tools → Install Firmware. Switch saves sync with Eden.
 - **Logs:** `~/eflix-kit.log`. Save sync logs to `~/.local/share/eflix/decksync-data/decksync.log`.
 
 ## Undo
@@ -56,9 +56,9 @@ Everything is plain bash and Python in this repo:
 
 - `kit.sh`: the installer
 - `lib/plugins.py`: Decky store installs
-- `lib/gamesettings.py`: the per-game settings table
+- `lib/eoptimizer.py`: E-Optimizer (tuned table + community lookup)
 - `lib/decksync.py`: save sync
 
-The kit writes only to your home folder, apart from the official Decky installer and `systemctl` for Decky's own service. Steam's config files are backed up as `*.bak-eflix-<date>` before the game settings are written.
+The kit writes only to your home folder, apart from the official Decky installer and `systemctl` for Decky's own service. Steam's config files are backed up as `*.bak-eflix-<date>` before E-Optimizer writes them.
 
 Questions? Ask whoever sent you this link.

@@ -7,6 +7,6 @@ rm -f "$HOME"/.config/systemd/user/{decksync.service,decksync.timer,eflix-rustde
 systemctl --user daemon-reload
 L=$(grep -oP '^emulationPath="?\K[^"]*' "$HOME/.config/EmuDeck/settings.sh" 2>/dev/null | head -1)/tools/launchers
 for p in "$L"/*.sh; do [ -f "$p" ] && sed -i '/# >>> eflix-decksync/,/# <<< eflix-decksync/d' "$p"; done
-rm -f "$HOME"/.local/share/applications/eflix-*.desktop "$HOME/Desktop/E-Flix Game Settings.desktop" "$HOME/Desktop/Epic Login.desktop"
-rm -f "$E"/{decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,epic-login.sh,rustdesk-awake.sh}
+rm -f "$HOME"/.local/share/applications/eflix-*.desktop "$HOME/Desktop/E-Flix Game Settings.desktop" "$HOME/Desktop/E-Optimizer.desktop" "$HOME/Desktop/Epic Login.desktop"
+rm -f "$E"/{decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,rustdesk-awake.sh}
 echo "E-Flix Deck Kit pieces removed. Save-sync data (incl. local save history) stays in $E/decksync-data."

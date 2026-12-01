@@ -40,7 +40,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   --text="Pick what to set up. Everything can be re-run or undone later (see the README)." \
   --column="" --column="key" --column="What it does" --hide-column=2 --print-column=2 --separator=" " \
   TRUE decky   "Decky Loader + the E-Flix plugin set (ProtonDB, HowLongToBeat, artwork, themes, frame-gen, ...)" \
-  TRUE games   "Best settings for the games you have installed (+ an 'E-Flix Game Settings' button for new games)" \
+  TRUE games   "E-Optimizer: best settings for every game you have installed (+ a desktop button for new games)" \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
   FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
@@ -152,7 +152,7 @@ if has tidy; then
   for f in "$HOME"/Desktop/*; do
     [ -e "$f" ] || continue
     case "$(basename "$f")" in
-      Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Flix Game Settings.desktop"|EmuDeck.desktop) ;;
+      Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Optimizer.desktop"|EmuDeck.desktop) ;;
       *) mkdir -p "$H/Desktop"; mv -n "$f" "$H/Desktop/"; moved=1;;
     esac
   done
@@ -171,30 +171,40 @@ if has tidy; then
   fi
 fi
 
-# ---------- game settings (last before EmuDeck: closes and restarts Steam) ----------
+# ---------- E-Optimizer (last before EmuDeck: closes and restarts Steam) ----------
 if has games; then
-  install -m755 "$K/lib/gamesettings.py" "$E/gamesettings.py"
-  install -m755 "$K/lib/gamesettings.sh" "$E/gamesettings.sh"
-  install -m755 "$K/lib/geproton.sh" "$E/geproton.sh"
+  for f in eoptimizer.py eoptimizer.sh geproton.sh; do install -m755 "$K/lib/$f" "$E/$f"; done
   cp "$ICON" "$E/eflix-192.png"
-  cat > "$HOME/.local/share/applications/eflix-game-settings.desktop" <<D
+  rm -f "$HOME/Desktop/E-Flix Game Settings.desktop" "$HOME/.local/share/applications/eflix-game-settings.desktop"
+  cat > "$HOME/.local/share/applications/eflix-e-optimizer.desktop" <<D
 [Desktop Entry]
-Name=E-Flix Game Settings
-Comment=Apply the best known Deck settings to the games you have installed (closes Steam for a moment)
-Exec=konsole --hide-menubar -e $E/gamesettings.sh
+Name=E-Optimizer
+Comment=Scan your games and apply the best Steam Deck settings (closes Steam for a moment)
+Exec=konsole --hide-menubar -e $E/eoptimizer.sh
 Icon=$E/eflix-192.png
 Terminal=false
 Type=Application
 Categories=Game;
 D
-  install -m755 "$HOME/.local/share/applications/eflix-game-settings.desktop" "$HOME/Desktop/E-Flix Game Settings.desktop"
-  "$E/gamesettings.sh" --kit && DONE+=("Game settings applied (button on the desktop for new games)") || SKIP+=("Game settings: see $LOG")
+  install -m755 "$HOME/.local/share/applications/eflix-e-optimizer.desktop" "$HOME/Desktop/E-Optimizer.desktop"
+  "$E/eoptimizer.sh" --kit && DONE+=("E-Optimizer ran (report opened in your browser; button on the desktop for new games)") || SKIP+=("E-Optimizer: see $LOG")
 fi
 
 # ---------- EmuDeck (interactive, last) ----------
 if has emudeck; then
-  z --info --width=420 --text="Next, EmuDeck's own installer opens.\n\nPick 'Easy Mode' and choose where your games go (SD card is fine).\n\nWhen it finishes, put your games in the Emulation/roms folders and run Steam ROM Manager from EmuDeck."
+  z --info --width=420 --text="Next, EmuDeck's own installer opens.\n\nPick 'Easy Mode' and choose where your games go (SD card is fine). For Switch, pick Eden; you need your own keys and firmware (dump them from your Switch).\n\nWhen it finishes, put your games in the Emulation/roms folders and run Steam ROM Manager from EmuDeck."
   curl -fsSL https://raw.githubusercontent.com/dragoonDorise/EmuDeck/main/install.sh | bash
+  # Eden (Switch): EmuDeck no longer installs it; pinned build, checksum verified. No keys/firmware (bring your own).
+  if ! ls "$HOME"/Applications/[Ee]den*.AppImage >/dev/null 2>&1; then
+    mkdir -p "$HOME/Applications"
+    if curl -fsSL -o "$HOME/Applications/Eden.AppImage.part" https://stable.eden-emu.dev/v0.2.1/Eden-Linux-v0.2.1-steamdeck-clang-pgo.AppImage \
+       && echo "5cc5b358ac6449b40021b20ba2430b4d12302737db15c8cbe5b46ce9aab85ce5  $HOME/Applications/Eden.AppImage.part" | sha256sum -c --status; then
+      mv "$HOME/Applications/Eden.AppImage.part" "$HOME/Applications/Eden.AppImage"; chmod +x "$HOME/Applications/Eden.AppImage"
+      DONE+=("Eden (Switch emulator) installed: add your own keys + firmware (see README)")
+    else
+      rm -f "$HOME/Applications/Eden.AppImage.part"; SKIP+=("Eden download failed; run the kit again later")
+    fi
+  fi
   has romm && "$E/decksync-hooks.sh" || true
   DONE+=("EmuDeck installer opened")
 fi

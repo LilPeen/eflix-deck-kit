@@ -1,7 +1,10 @@
 #!/bin/bash
-# E-Flix Game Settings: closes Steam, applies the best known settings to installed games, starts Steam again.
+# E-Optimizer: scan installed games, look up the best settings, apply them (Steam closes for a few seconds), show the report.
 E="$HOME/.local/share/eflix"
-echo "== E-Flix Game Settings =="
+echo "== E-Optimizer =="
+[ -x "$E/geproton.sh" ] && "$E/geproton.sh"
+echo "Looking up your games..."
+python3 "$E/eoptimizer.py" plan || { echo "Lookup failed."; [ "$1" = "--kit" ] || read -rp "Press Enter to close..."; exit 1; }
 echo "Steam closes for a few seconds while settings are written."
 if pgrep -x steam >/dev/null; then
   steam -shutdown >/dev/null 2>&1 &
@@ -9,12 +12,12 @@ if pgrep -x steam >/dev/null; then
   pgrep -x steam >/dev/null && { pkill -TERM -x steam; sleep 5; }
 fi
 if pgrep -x steam >/dev/null; then
-  echo "Steam would not close, nothing changed. Close Steam and press the button again."; rc=1
+  echo "Steam would not close, nothing changed. Close Steam and press E-Optimizer again."; rc=1
 else
-  [ -x "$E/geproton.sh" ] && "$E/geproton.sh"
-  python3 "$E/gamesettings.py"; rc=$?
+  python3 "$E/eoptimizer.py" apply; rc=$?
   [ $rc -ne 0 ] && echo "Something went wrong; Steam's files were backed up as *.bak-eflix-<date> next to the originals."
 fi
 setsid -f steam -silent >/dev/null 2>&1
+python3 "$E/eoptimizer.py" report && setsid -f xdg-open "$E/E-Optimizer report.html" >/dev/null 2>&1
 [ "$1" = "--kit" ] || read -rp "Press Enter to close..."
 exit $rc
