@@ -42,6 +42,10 @@ You can run it again any time. Every step checks what is already there and only 
 - **Switch (Eden):** EmuDeck no longer installs a Switch emulator, so the kit adds **Eden** when you pick EmuDeck. Eden needs **your own** `prod.keys` and firmware, dumped from your own Switch (search "dump Switch keys"). The kit does not include them and nobody here will send them. In Eden: File → Open Eden Folder → put `prod.keys` in `keys/`, then Tools → Install Firmware. Switch saves sync with Eden.
 - **Logs:** `~/eflix-kit.log`. Save sync logs to `~/.local/share/eflix/decksync-data/decksync.log`.
 
+## Extras
+
+- **2XKO** (free-to-play fighter): a separate guide and one-run setup at [LilPeen/2xko-steamdeck](https://github.com/LilPeen/2xko-steamdeck).
+
 ## Undo
 
 ```bash
