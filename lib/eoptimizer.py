@@ -274,9 +274,6 @@ def apply():
             continue
         slot = path(apps, a, '0')
         cur = slot.get('0', '')
-        if cur and cur != st.get(a):
-            g['result'] = 'kept yours'
-            continue
         f = pb_decode(cur)
         f[14] = ('v', 1)
         fps = g.get('fps')
@@ -290,8 +287,12 @@ def apply():
         if g.get('tdp'):
             f[5] = ('v', g['tdp'])
             f[11] = ('v', 1)
-        slot['0'] = pb_encode(f)
-        st[a] = slot['0']
+        new = pb_encode(f)
+        if cur and cur != st.get(a) and new != cur:
+            g['result'] = 'kept yours'   # someone set this game by hand: leave it
+            continue
+        slot['0'] = new
+        st[a] = new
         g['result'] = 'set'
         if g.get('proton') == GE and ge:
             curt = ctm.get(a, {}).get('name', '') if isinstance(ctm.get(a), dict) else ''

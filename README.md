@@ -28,6 +28,7 @@ You can run it again any time. Every step checks what is already there and only 
 | **Epic Games** (on) | Junk-Store (your Epic library inside Steam) plus an **Epic Login** desktop button. Use it once in Desktop Mode, then open ⋯ → Decky → Junk-Store → Epic in Game Mode. |
 | **EmuDeck** | Opens EmuDeck's own installer at the end. Pick Easy Mode. |
 | **E-Flix Games save sync** | Your emulator saves (RetroArch, Dolphin, PCSX2, PPSSPP, DuckStation, melonDS, Cemu, RPCS3, Eden) sync with your E-Flix Games account when you start and quit a game, and every 15 minutes. That's the same save on your Deck, the TV and in the browser. You need an E-Flix Games account and its address (if you don't know it, this one isn't for you). The kit shows a code, and you approve it on the E-Flix Games site. Saves only; it never downloads games. |
+| **2XKO** | Riot's free fighting game, set up the unofficial way described in [LilPeen/2xko-steamdeck](https://github.com/LilPeen/2xko-steamdeck). The kit opens the 2XKO site so you can download the installer, then walks you through the Riot sign-in. Riot doesn't support Linux; play at your own risk. |
 | **RustDesk** | Remote-help app (Desktop Mode). The Deck won't go to sleep while someone is connected. Set a permanent password in RustDesk → Settings → Security if you want that. |
 | **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop icons into `~/eflix-kit-old-<date>`. Nothing is deleted. |
 

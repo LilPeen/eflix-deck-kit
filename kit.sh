@@ -44,6 +44,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
   FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
+  FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
   TRUE tidy    "Tidy up: retire CryoUtilities, move old desktop icons into a folder") || exit 0
 has() { [[ " $PICK " == *" $1 "* ]]; }
@@ -207,6 +208,21 @@ if has emudeck; then
   fi
   has romm && "$E/decksync-hooks.sh" || true
   DONE+=("EmuDeck installer opened")
+fi
+
+# ---------- 2XKO (interactive, very last) ----------
+if has twoxko; then
+  if ! ls "$HOME"/Downloads/*[2][Xx][Kk][Oo]*.exe >/dev/null 2>&1; then
+    setsid -f xdg-open https://2xko.riotgames.com >/dev/null 2>&1
+    z --info --width=460 --text="2XKO: in the browser that just opened, press 'Play for free', sign in to Riot and download 'Install 2XKO.exe' (it goes to Downloads).\n\nPress OK when the download has finished."
+  fi
+  if ls "$HOME"/Downloads/*[2][Xx][Kk][Oo]*.exe >/dev/null 2>&1; then
+    say "2XKO setup (follow the steps below)"
+    bash <(curl -fsSL https://raw.githubusercontent.com/LilPeen/2xko-steamdeck/main/setup-2xko.sh) </dev/tty \
+      && DONE+=("2XKO tile added (Non-Steam in your library)") || SKIP+=("2XKO setup didn't finish; run the kit again with only 2XKO ticked")
+  else
+    SKIP+=("2XKO: installer not downloaded; run the kit again with only 2XKO ticked")
+  fi
 fi
 
 # ---------- summary ----------
