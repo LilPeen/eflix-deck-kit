@@ -24,7 +24,7 @@ You can run it again any time. Every step checks what is already there and only 
 | Option | What you get |
 | --- | --- |
 | **Decky + plugins** (on by default) | [Decky Loader](https://decky.xyz) plus ProtonDB Badges, HowLongToBeat, SteamGridDB (artwork), TabMaster, CSS Loader and Audio Loader (themes), Game Theme Music, Storage Cleaner, Wine Cellar (Proton versions), AutoFlatpaks, Deck Settings, Lossless Scaling frame-gen (LSFG-VK), Decky-Framegen, Controller Tools and Bluetooth. Plugins come from the official Decky store and their checksums are verified. |
-| **Game settings** (on) | Steam's per-game performance settings (frame cap, refresh rate, power limit) for about 50 popular games, applied only to games you have installed. Lossless Scaling frame-gen is added to 6 heavy games if you own Lossless Scaling. A few picky games get GE-Proton. A desktop button, **E-Flix Game Settings**, redoes this after you install new games. It closes Steam for a few seconds. |
+| **Game settings** (on) | Installs the newest GE-Proton (checksum verified) if you have none. Steam's per-game performance settings (frame cap, refresh rate, power limit) for about 50 popular games, applied only to games you have installed. Lossless Scaling frame-gen is added to 6 heavy games if you own Lossless Scaling. A few picky games get GE-Proton. A desktop button, **E-Flix Game Settings**, redoes this after you install new games. It closes Steam for a few seconds. |
 | **Epic Games** (on) | Junk-Store (your Epic library inside Steam) plus an **Epic Login** desktop button. Use it once in Desktop Mode, then open ⋯ → Decky → Junk-Store → Epic in Game Mode. |
 | **EmuDeck** | Opens EmuDeck's own installer at the end. Pick Easy Mode. |
 | **E-Flix Games save sync** | Your emulator saves (RetroArch, Dolphin, PCSX2, PPSSPP, DuckStation, melonDS, Cemu, RPCS3, Eden) sync with your E-Flix Games account when you start and quit a game, and every 15 minutes. That's the same save on your Deck, the TV and in the browser. You need an E-Flix Games account and its address (if you don't know it, this one isn't for you). The kit shows a code, and you approve it on the E-Flix Games site. Saves only; it never downloads games. |
@@ -32,6 +32,9 @@ You can run it again any time. Every step checks what is already there and only 
 | **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop icons into `~/eflix-kit-old-<date>`. Nothing is deleted. |
 
 ## Good to know
+
+- **BIOS video memory (do this once, it helps every game):** power the Deck off. Hold **Volume Up** and press **Power**, then let go when it chimes. Open **Setup Utility** → **Advanced** → **UMA Frame buffer Size** and set it to **4G**. Save and exit. The kit can't do this for you.
+- **Swap:** Tidy up sets the swap file to 4 GB (SteamOS ships 1 GB, CryoUtilities uses 16 GB). Together with zram, that works well for everything we tested.
 
 - **Lossless Scaling frame-gen:** buy [Lossless Scaling](https://store.steampowered.com/app/993090/) on Steam, install it, then open ⋯ → Decky → LSFG-VK and press **Install**. Press **E-Flix Game Settings** once more and the 6 heavy games get frame-gen.
 - **Decky-Framegen:** on a game with DLSS or FSR, open ⋯ → Decky → Framegen → **Patch**, then turn on frame generation in the game's graphics menu.

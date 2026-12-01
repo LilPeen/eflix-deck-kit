@@ -157,12 +157,25 @@ if has tidy; then
     esac
   done
   [ $moved = 1 ] && DONE+=("Desktop tidied (old icons in ~/$(basename "$H"))")
+  if [ -f /home/swapfile ] && swapon --show=NAME --noheadings | grep -qx /home/swapfile; then
+    sz=$(stat -c %s /home/swapfile)
+    if [ "$sz" -lt 3900000000 ] || [ "$sz" -gt 4400000000 ]; then
+      say "resizing swap file to 4 GB"
+      if sudo swapoff /home/swapfile && sudo rm -f /home/swapfile && sudo fallocate -l 4G /home/swapfile \
+         && sudo chmod 600 /home/swapfile && sudo mkswap /home/swapfile >/dev/null && sudo swapon /home/swapfile; then
+        DONE+=("Swap file set to 4 GB (was $((sz/1000000000)) GB)")
+      else
+        SKIP+=("Swap resize failed; check 'swapon --show' (a reboot restores the default swap)")
+      fi
+    fi
+  fi
 fi
 
 # ---------- game settings (last before EmuDeck: closes and restarts Steam) ----------
 if has games; then
   install -m755 "$K/lib/gamesettings.py" "$E/gamesettings.py"
   install -m755 "$K/lib/gamesettings.sh" "$E/gamesettings.sh"
+  install -m755 "$K/lib/geproton.sh" "$E/geproton.sh"
   cp "$ICON" "$E/eflix-192.png"
   cat > "$HOME/.local/share/applications/eflix-game-settings.desktop" <<D
 [Desktop Entry]
@@ -189,6 +202,7 @@ fi
 # ---------- summary ----------
 sum="Done!\n\n"; for d in "${DONE[@]}"; do sum+="✔ $d\n"; done
 [ ${#SKIP[@]} -gt 0 ] && { sum+="\nNeeds a look:\n"; for s in "${SKIP[@]}"; do sum+="• $s\n"; done; }
+sum+="\nOne thing only you can do: for the smoothest games, set the Deck's video memory to 4 GB in the BIOS (power off, hold Volume Up + Power, Setup Utility > Advanced > UMA Frame buffer Size > 4G, save). See the README.\n"
 sum+="\nGo back to Game Mode with the 'Return to Gaming Mode' icon.\nDecky is under the ⋯ button (plug icon).\nLog: ~/eflix-kit.log"
 echo -e "$sum"
 z --info --width=520 --text="$sum"

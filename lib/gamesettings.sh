@@ -11,6 +11,7 @@ fi
 if pgrep -x steam >/dev/null; then
   echo "Steam would not close, nothing changed. Close Steam and press the button again."; rc=1
 else
+  [ -x "$E/geproton.sh" ] && "$E/geproton.sh"
   python3 "$E/gamesettings.py"; rc=$?
   [ $rc -ne 0 ] && echo "Something went wrong; Steam's files were backed up as *.bak-eflix-<date> next to the originals."
 fi
