@@ -11,7 +11,8 @@ rm -f "$L"/.eflix-run-*.sh
 rm -f "$HOME"/.local/share/applications/eflix-*.desktop "$HOME/Desktop/E-Flix Game Settings.desktop" "$HOME/Desktop/E-Optimizer.desktop" "$HOME/Desktop/Epic Login.desktop"
 # ES-DE: put back EmuDeck's own emulator rules (the E-Flix block is removed; EmuDeck re-adds its rules on its next update)
 for f in "$HOME"/ES-DE/custom_systems/es_find_rules.xml "$HOME"/ES-DE/custom_systems/es_systems.xml; do
-  [ -f "$f.bak-eflix" ] && cp "$f.bak-eflix" "$f"
+  if [ -f "$f.bak-eflix" ]; then cp "$f.bak-eflix" "$f"
+  elif [ -f "$f" ]; then sed -i '/<!-- >>> eflix -->/,/<!-- <<< eflix -->/d' "$f"; fi
 done
 rm -rf "$E/esde-bin" "$E/pylib"
 rm -f "$E"/{launch-hook,padkeys.py,deckart.py,esde-romm,steamjs.py,steamside.py,esde-free.sh,decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,rustdesk-awake.sh}

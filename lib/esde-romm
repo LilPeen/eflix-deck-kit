@@ -527,7 +527,10 @@ def esde_settings_collection():
     else:
         y = y.replace('</config>', '<string name="CollectionSystemsCustom" value="%s" />\n</config>' % ','.join(COLLS)) \
             if '</config>' in y else y + '<string name="CollectionSystemsCustom" value="%s" />\n' % ','.join(COLLS)
-    if re.search(r'<string name="CollectionCustomGrouping" value="[^"]*" />', y):
+    first = COLL not in (m.group(1).split(',') if m else [])
+    if not first:
+        pass                       # grouping is yours to change after we added the collection once
+    elif re.search(r'<string name="CollectionCustomGrouping" value="[^"]*" />', y):
         y = re.sub(r'<string name="CollectionCustomGrouping" value="[^"]*" />',
                    '<string name="CollectionCustomGrouping" value="never" />', y)
     else:
@@ -1005,7 +1008,15 @@ if __name__ == '__main__':
         except SystemExit:
             raise
         except Exception as ex:   # never leave the person stuck: if fetch itself breaks, try to launch anyway
-            log('fetch: error %s' % str(ex)[:200]); sys.exit(0)
+            log('fetch: error %s' % str(ex)[:200])
+            # ...unless the game is still a placeholder: an emulator can't start that
+            if any(os.path.isfile(a) and is_stub(a) for a in sys.argv[2:]):
+                try:
+                    error('This game could not be downloaded right now:\n%s' % str(ex)[:200])
+                except Exception:
+                    pass
+                sys.exit(3)
+            sys.exit(0)
     if cmd in ('stubs', 'setup') and not ds.sd_ready():
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,

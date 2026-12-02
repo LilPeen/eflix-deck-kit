@@ -258,7 +258,7 @@ assert hashlib.sha256(b).hexdigest() == u['digests']['sha256']
 zipfile.ZipFile(io.BytesIO(b)).extractall(sys.argv[1])
 PYEOF
   fi
-  if ! ls "$HOME"/Applications/ES-DE*.AppImage >/dev/null 2>&1 || [ ! -f "$HOME/ES-DE/custom_systems/es_find_rules.xml" ]; then
+  if ! ls "$HOME"/Applications/ES-DE*.AppImage >/dev/null 2>&1 || [ ! -f "$HOME/ES-DE/custom_systems/es_find_rules.xml" ] || [ ! -f "$HOME/ES-DE/settings/es_settings.xml" ]; then
     SKIP+=("ES-DE makeover: install EmuDeck and open ES-DE once, then run the kit again")
   else
     pkill -f 'ES-DE.AppImage' 2>/dev/null; sleep 1

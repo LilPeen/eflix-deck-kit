@@ -459,7 +459,8 @@ def pull(e, s, st):
             # back up what the archive is about to replace (also saves the sync never saw before)
             backup_local(e, dict(cur, **{n: open(p, 'rb').read() for n, p in there.items()}))
             rec0 = st.get('games', {}).get(str(e['rid']), {})
-            newest = max(os.path.getmtime(p) for p in there.values())
+            always = tuple(t + '/' for t in info.get('always', []))   # emulator system saves: rewritten every boot
+            newest = max([os.path.getmtime(p) for n, p in there.items() if not n.startswith(always)] or [0])
             if not rec0.get('remote_id') and newest > ts(s.get('updated_at')) and \
                     any(open(p, 'rb').read() != z.read(n) for n, p in there.items()):
                 # first sync of this game and the Deck's save is newer: keep it and upload it instead
@@ -523,8 +524,10 @@ def reconcile(e, st, prefer_pull):
         push(e, st, files)
     elif local_changed and remote_changed:
         root = zip_root(e['folder'], P[e['folder']][2]) or ''
+        always = tuple(t + '/' for t in P[e['folder']][2].get('always', []))
         lt = max([os.path.getmtime(p if os.path.isabs(p) else os.path.join(root, p)) for p in files
-                  if os.path.exists(p if os.path.isabs(p) else os.path.join(root, p))] or [rec.get('at', 0)])
+                  if not p.startswith(always) and os.path.exists(p if os.path.isabs(p) else os.path.join(root, p))]
+                 or [rec.get('at', 0)])
         if prefer_pull and ts(s.get('updated_at')) >= lt:
             pull(e, s, st)
         elif ts(s.get('updated_at')) > lt:
