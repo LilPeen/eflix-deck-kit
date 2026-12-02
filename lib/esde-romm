@@ -240,36 +240,39 @@ def clean_name(n):
 
 
 def gamelist_names(folder, names):
-    """Give real games a proper <name>: {rel path: title}. Adds missing entries; replaces a name only when it is
-    still the raw file name (never one ES-DE's scraper or you set)."""
+    """Give games a proper <name>: {rel path: title}. Adds missing entries; replaces a name only when it is still
+    the raw file name or the entry is our own placeholder entry (never a name ES-DE's scraper or you set)."""
     gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
     os.makedirs(gd, exist_ok=True)
     gp = os.path.join(gd, 'gamelist.xml')
     s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
         '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
-    s0 = s
-    add = []
-    for rel, title in names.items():
-        title = clean_name(title)
-        pe = html.escape(rel, quote=False)
-        m = re.search(r'<path>\./%s</path>(.*?)</game>' % re.escape(pe), s, re.S)
-        if not m:
-            add.append('\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n\t</game>\n' % (pe, html.escape(title, quote=False)))
-            continue
-        n = re.search(r'<name>([^<]*)</name>', m.group(1))
-        raw = os.path.splitext(os.path.basename(rel))[0]
-        cur = html.unescape(n.group(1)) if n else None
-        if cur in (None, raw, os.path.basename(rel)) and cur != title:
-            body = (m.group(1).replace(n.group(0), '<name>%s</name>' % html.escape(title, quote=False), 1) if n else
-                    '\n\t\t<name>%s</name>' % html.escape(title, quote=False) + m.group(1))
-            s = s[:m.start(1)] + body + s[m.end(1):]
+    ours = html.escape(CLOUD.split('(')[0], quote=False)
+    parts, last, changed, seen = [], 0, 0, set()
+    for m in re.finditer(r'<game>(.*?)</game>', s, re.S):
+        body = m.group(1)
+        pm = re.search(r'<path>\./([^<]*)</path>', body)
+        rel = html.unescape(pm.group(1)) if pm else None
+        if rel in names:
+            seen.add(rel)
+            title = clean_name(names[rel])
+            n = re.search(r'<name>([^<]*)</name>', body)
+            cur = html.unescape(n.group(1)) if n else None
+            raw = os.path.splitext(os.path.basename(rel))[0]
+            if cur != title and (cur in (None, raw, os.path.basename(rel)) or ours in body):
+                tag = '<name>%s</name>' % html.escape(title, quote=False)
+                body = body.replace(n.group(0), tag, 1) if n else '\n\t\t' + tag + body
+                parts.append(s[last:m.start(1)] + body); last = m.end(1); changed += 1
+    s = ''.join(parts) + s[last:]
+    add = ['\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n\t</game>\n' % (
+        html.escape(rel, quote=False), html.escape(clean_name(t), quote=False)) for rel, t in names.items() if rel not in seen]
     if add:
         if '</gameList>' not in s:
             s += '<gameList>\n</gameList>\n'
         s = s.replace('</gameList>', ''.join(add) + '</gameList>', 1)
-    if s != s0:
+    if changed or add:
         open(gp + '.tmp', 'w', encoding='utf-8').write(s); os.replace(gp + '.tmp', gp)
-    return s != s0
+    return changed + len(add)
 
 
 def gamelist_add(folder, entries):
@@ -337,7 +340,7 @@ def covers(todo, budget_s=2400):
             return 0
         d = os.path.join(media, folder.split('/')[0], 'covers')
         dest = os.path.join(d, stem + '.png')
-        os.makedirs(d, exist_ok=True)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
         try:
             u = base + url.split('?')[0]
             with urllib.request.urlopen(urllib.request.Request(urllib.parse.quote(u, safe=':/'), headers=ds.UA),
@@ -365,9 +368,18 @@ def stubs():
     per_folder = {}
     cover_todo = []
     names = {}
+    folder_games = {}
     for folder, it in all_roms():
         name = stub_name(folder, it)
         if not name:
+            gd = os.path.join(ROMS, folder, it['fs_name'])
+            if folder == 'switch' and os.path.isdir(gd):        # Switch game folder on the Deck: name + cover
+                for g in os.listdir(gd):
+                    if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(gd, g)):
+                        rel = it['fs_name'] + '/' + g
+                        folder_games.setdefault(folder, {})[rel] = it.get('name') or it['fs_name']
+                        if it.get('path_cover_small'):
+                            cover_todo.append((folder, os.path.splitext(rel)[0], it['path_cover_small']))
             continue
         d = os.path.join(ROMS, folder)
         if not os.path.isdir(d):
@@ -381,7 +393,7 @@ def stubs():
         if it.get('path_cover_small'):
             cover_todo.append((folder, os.path.splitext(name)[0], it['path_cover_small']))
     made = removed = 0
-    real_names = {}
+    real_names = folder_games
     for folder, items in per_folder.items():
         d = os.path.join(ROMS, folder)
         have = existing_names(d)
@@ -411,6 +423,8 @@ def stubs():
         st.setdefault('placeholders', {})
         if not esde_running():
             gamelist_add(folder, new)
+            gamelist_names(folder, {n: it.get('name') or n for n, it in items
+                                    if os.path.exists(os.path.join(d, n)) and is_stub(os.path.join(d, n))})
     # placeholders whose game left RomM
     for folder in SYSTEMS.values():
         d = os.path.join(ROMS, folder)
