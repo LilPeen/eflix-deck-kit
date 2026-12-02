@@ -152,6 +152,7 @@ def setup():
                   '    <theme>%s</theme>\n  </system>\n' % (name, full, hide, name, name))
     s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
     write_if_changed(sysf, s)
+    collection_art()
     esde_settings_collection()   # "On this Deck" on the carousel (skipped while ES-DE is open)
     print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
 
@@ -412,6 +413,20 @@ def esde_settings_collection():
     if y != x:
         open(sp + '.tmp', 'w', encoding='utf-8').write(y)
         os.replace(sp + '.tmp', sp)
+
+
+def collection_art():
+    """Our 'On this Deck' tile in every Canvas carousel style (the theme looks the art up by collection name)."""
+    src = os.path.join(E, 'art', 'esde', 'on-this-deck.webp')
+    td = os.path.join(ESDE, 'themes', 'canvas-es-de', '_inc')
+    if not os.path.exists(src) or not os.path.isdir(td):
+        return
+    for dp, _, fs in os.walk(td):
+        if 'auto-favorites.webp' in fs:
+            for n in {COLL, COLL.lower()}:
+                dst = os.path.join(dp, n + '.webp')
+                if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
+                    shutil.copy2(src, dst)
 
 
 def collection():
