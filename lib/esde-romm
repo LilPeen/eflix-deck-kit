@@ -24,6 +24,7 @@ ESDE = os.path.join(HOME, 'ES-DE')
 MAGIC = b'#EFLIX-ROMM-PLACEHOLDER'
 STATE = os.path.join(ds.D, 'esde.json')
 LOGF = ds.LOG
+COVERSIG = os.path.join(ds.D, 'esde-covers.json')
 CLOUD = '☁ Not on this Deck yet: starting it downloads it first (%s).\n\n'
 
 # RomM platform fs_slug -> ES-DE system folder (only systems the Deck can play)
@@ -331,8 +332,11 @@ def covers(todo, budget_s=2400):
     base = base_url()[:-4]
     t0 = time.time()
     todo = sorted(todo, key=lambda x: FIRST.index(x[0]) if x[0] in FIRST else 99)
+    sig = load(COVERSIG, {})        # cover file -> RomM url it came from ('?ts=' changes when RomM's art changes)
     todo = [(f, st_, u) for f, st_, u in todo
-            if not os.path.exists(os.path.join(media, f.split('/')[0], 'covers', st_ + '.png'))]
+            if sig.get(os.path.join(f.split('/')[0], st_)) != u and (
+                not os.path.exists(os.path.join(media, f.split('/')[0], 'covers', st_ + '.png')) or
+                os.path.join(f.split('/')[0], st_) in sig or '/big.' in u)]
 
     def one(job):
         folder, stem, url = job
@@ -347,12 +351,20 @@ def covers(todo, budget_s=2400):
                                         timeout=20) as r:
                 b = r.read()
             if b[:4] == b'\x89PNG' or b[:3] == b'\xff\xd8\xff':
-                open(dest + '.tmp', 'wb').write(b); os.replace(dest + '.tmp', dest); return 1
+                open(dest + '.tmp', 'wb').write(b); os.replace(dest + '.tmp', dest)
+                got[os.path.join(folder.split('/')[0], stem)] = url
+                return 1
         except Exception:
             pass
         return 0
+    got = {}
     with ThreadPoolExecutor(8) as ex:
-        return sum(ex.map(one, todo))
+        n = sum(ex.map(one, todo))
+    if got:
+        sig = load(COVERSIG, {})
+        sig.update(got)
+        ds.save_json(COVERSIG, sig)
+    return n
 
 
 LIBRARY_BROWSE = ds.ECONF.get('ESDE_LIBRARY', '0') == '1'   # whole RomM library in ES-DE (needs RomM downloads)
@@ -379,7 +391,7 @@ def stubs():
                         rel = it['fs_name'] + '/' + g
                         folder_games.setdefault(folder, {})[rel] = it.get('name') or it['fs_name']
                         if it.get('path_cover_small'):
-                            cover_todo.append((folder, os.path.splitext(rel)[0], it['path_cover_small']))
+                            cover_todo.append((folder, os.path.splitext(rel)[0], it.get('path_cover_large') or it['path_cover_small']))
             continue
         d = os.path.join(ROMS, folder)
         if not os.path.isdir(d):
@@ -391,7 +403,10 @@ def stubs():
         per_folder.setdefault(folder, []).append((name, it))
         want[p] = it['id']
         if it.get('path_cover_small'):
-            cover_todo.append((folder, os.path.splitext(name)[0], it['path_cover_small']))
+            real = os.path.exists(p) and not is_stub(p) or os.path.exists(os.path.join(d, it['fs_name']))
+            # games on the Deck get the big cover (sharp in the grid); placeholders the small one (saves space)
+            cover_todo.append((folder, os.path.splitext(name)[0],
+                               (it.get('path_cover_large') if real else None) or it['path_cover_small']))
     made = removed = 0
     real_names = folder_games
     for folder, items in per_folder.items():
