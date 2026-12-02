@@ -43,7 +43,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   TRUE games   "E-Optimizer: best settings for every game you have installed (+ a desktop button for new games)" \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
-  FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, games only, save sync from ES-DE, View+Menu quits to the list, 'Free Up Space', Emulation tab in Steam" \
+  FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, games only, save sync from ES-DE, View+Menu quits to the list, 'Game Over' cleanup tile, Emulation tab in Steam" \
   FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
   FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
@@ -268,7 +268,7 @@ Type=Application
 Categories=Game;
 D
     if python3 "$E/steamside.py" >/dev/null 2>&1; then
-      DONE+=("ES-DE makeover: Canvas theme, app folders hidden, 'Emulation' collection + tab in Steam, 'Free Up Space' tile")
+      DONE+=("ES-DE makeover: Canvas theme, app folders hidden, 'Emulation' collection + tab in Steam, 'E-Flix Retro Vault' + 'Game Over' tiles")
     else
       DONE+=("ES-DE makeover done; Steam tiles skipped (run in Game Mode later: python3 $E/steamside.py)")
     fi
