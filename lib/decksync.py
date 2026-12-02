@@ -698,6 +698,7 @@ def sync():
                     reconcile(e, st, prefer_pull=False)
             except Exception as ex:
                 log('sync: %s: %s' % (e['stem'], str(ex)[:200]))
+    save_json(STATE, st)   # keep what was just synced: card_sync below re-reads the state file
     for c in CARDS:
         try:
             card_sync(c)

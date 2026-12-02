@@ -119,9 +119,10 @@ def setup():
                     'E="$HOME/.local/share/eflix"\n'
                     '/usr/bin/python3 "$E/esde-romm" fetch "$@" || exit 1\n'
                     '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
+                    '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
                     '%s "$@"; rc=$?\n'
                     '"$E/decksync" post "$@" </dev/null >/dev/null 2>&1\n'
-                    'exit $rc\n' % ' '.join(real))
+                    'exit $rc\n' % (name.lower(), ' '.join(real)))
         os.chmod(w, 0o755)
         rules.append('    <emulator name="%s">\n        <rule type="staticpath">\n            <entry>%s</entry>\n'
                      '        </rule>\n    </emulator>\n' % (name, w))

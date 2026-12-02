@@ -107,7 +107,7 @@ fi
 # ---------- E-Flix Games save sync ----------
 if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
-  install -m755 "$K/lib/decksync-hooks.sh" "$E/decksync-hooks.sh"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$E/"
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
@@ -239,7 +239,7 @@ fi
 # ---------- ES-DE makeover (after EmuDeck) ----------
 if has esde; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"            # wrappers call it (save sync is idle until paired)
-  install -m755 "$K/lib/decksync-hooks.sh" "$E/decksync-hooks.sh"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
   install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"
