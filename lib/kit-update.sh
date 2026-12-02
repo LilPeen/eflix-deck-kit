@@ -30,7 +30,12 @@ put() {   # put <source> <dest> <mode>: only if the kit installed it before; new
 changed=()
 put "$N/lib/decksync.py" "$E/decksync" 755
 put "$N/lib/esde-romm" "$E/esde-romm" 755
-for f in launch-hook decksync-hooks.sh padkeys.py deckart.py esde-free.sh pair.sh epic-login.sh rustdesk-awake.sh \
+# pieces added in later versions: installed next to the feature they belong to
+[ -e "$E/launch-hook" ] && for f in perfpreset.py ra-login.py; do [ -e "$E/$f" ] || : > "$E/$f"; done
+if [ -e "$U/esde-romm.timer" ] && [ ! -e "$U/esde-romm-mydeck.timer" ]; then
+  cp "$N/units/esde-romm-mydeck.service" "$N/units/esde-romm-mydeck.timer" "$U/" && newunits=1
+fi
+for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py esde-free.sh pair.sh epic-login.sh rustdesk-awake.sh \
          eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
   put "$N/lib/$f" "$E/$f" 755
 done
@@ -38,7 +43,8 @@ for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
 for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
 units=0
 for f in "$N"/units/*; do [ -e "$U/$(basename "$f")" ] && ! cmp -s "$f" "$U/$(basename "$f")" && cp "$f" "$U/" && units=1; done
-[ $units = 1 ] && systemctl --user daemon-reload
+[ $units = 1 ] || [ "${newunits:-0}" = 1 ] && systemctl --user daemon-reload
+[ "${newunits:-0}" = 1 ] && systemctl --user enable --now esde-romm-mydeck.timer >/dev/null 2>&1
 
 # keep the kit folder current too, so running the kit again uses the newest version
 rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old"; echo "$sha" > "$K/.version"

@@ -1,0 +1,7 @@
+[Unit]
+Description=E-Flix: check the "My Deck" collection every 20 min
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=20min
+[Install]
+WantedBy=timers.target

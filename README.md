@@ -37,6 +37,13 @@ You can run it again any time. Every step checks what is already there and only 
 
 **Controller shortcuts in any emulator started from ES-DE:** hold **both stick clicks (L3 + R3)** for 1 second to quit back to the list (View + Menu also works, but the game sees it). DS and 3DS: tap **R3** to swap the screens, tap **L3** to change the 3DS screen layout.
 
+**More from the ES-DE makeover:**
+- **Send games to your Deck:** on the E-Flix Games site, make a collection called **My Deck** and add games to it from your phone or PC. The Deck downloads them in the background (checks every 20 minutes while it's awake and online, keeps 20 GB free). A game you remove with **Game Over** isn't downloaded again unless you start it yourself.
+- **Pick up where you left off:** RetroArch systems (NES up to N64, Dreamcast, Saturn, arcade…) save the exact moment when you quit (also with L3 + R3) and continue from there next time. PS1 (DuckStation) already does this. Turn it off in RetroArch's menu if you don't want it; the kit won't turn it back on.
+- **Battery presets per system:** on battery, older consoles get a lower power limit (6 W for NES-to-GBA, DS and arcade; 10 W for PS1, N64, Saturn, Dreamcast, PSP and 3DS) and the screen runs at 60 Hz for every console game. Same speed, much longer battery, smoother on the OLED's 90 Hz screen. PS2, GameCube/Wii and Switch keep full power. On the charger the power limit is left alone. Your own numbers go in `~/.config/eflix/perf.conf` (`psx=8`, `OFF=1`, `HZ=0`).
+- **RetroAchievements:** sign in once with the **RetroAchievements** desktop icon and achievements work in RetroArch, PS1, PS2, GameCube/Wii and PSP. Only the login token is stored, never your password.
+- **What you played:** `python3 ~/.local/share/eflix/perfpreset.py report` lists the last 30 days of play on your Deck. It stays on your Deck; nothing is posted anywhere.
+
 
 ## Good to know
 

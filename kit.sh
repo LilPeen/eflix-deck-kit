@@ -119,6 +119,7 @@ if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
   install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"              # the launch hook asks it about not-yet-downloaded games
+  install -m755 "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$E/"
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
@@ -255,7 +256,22 @@ if has esde; then
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
   install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"
   mkdir -p "$E/art/esde"; cp "$K"/art/esde/* "$E/art/esde/"
-  install -m755 "$K/lib/deckart.py" "$E/"
+  install -m755 "$K/lib/deckart.py" "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$E/"
+  cat > "$HOME/.local/share/applications/eflix-retroachievements.desktop" <<D
+[Desktop Entry]
+Name=E-Flix: RetroAchievements login
+Comment=Sign in once: achievements in RetroArch, PS1, PS2, GameCube/Wii and PSP
+Exec=python3 $E/ra-login.py
+Icon=$E/art/esde/icon_out.png
+Type=Application
+Categories=Game;
+D
+  install -m755 "$HOME/.local/share/applications/eflix-retroachievements.desktop" "$HOME/Desktop/RetroAchievements.desktop"
+  if [ ! -f "$E/decksync-data/.ra-asked" ]; then
+    mkdir -p "$E/decksync-data"; touch "$E/decksync-data/.ra-asked"
+    z --question --width=420 --text="Have a RetroAchievements account?\n\nSign in once and achievements pop up while you play (RetroArch, PS1, PS2, GameCube/Wii, PSP).\nYou can also do it later with the RetroAchievements icon on the desktop." \
+      && python3 "$E/ra-login.py"
+  fi
   # Pillow (from PyPI, checked against its sha256) so the "On this Deck" tile can show your own games' covers
   if ! PYTHONPATH="$E/pylib" python3 -c 'import PIL' 2>/dev/null; then
     python3 - "$E/pylib" <<'PYEOF' || say "Pillow not installed: the On this Deck tile stays the stock one"
@@ -281,7 +297,8 @@ PYEOF
     QC="$HOME/.config/eden/qt-config.ini"
     [ -f "$QC" ] && sed -i 's/^Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=.*/Shortcuts\\Main%20Window\\Exit%20Eden\\Controller_KeySeq=Minus+Plus/' "$QC"
     cp "$K"/units/esde-romm.service "$K"/units/esde-romm.timer "$K"/units/esde-romm-setup.path "$K"/units/esde-romm-setup.service "$HOME/.config/systemd/user/"
-    systemctl --user daemon-reload; systemctl --user enable --now esde-romm.timer esde-romm-setup.path
+    cp "$K"/units/esde-romm-mydeck.service "$K"/units/esde-romm-mydeck.timer "$HOME/.config/systemd/user/"
+    systemctl --user daemon-reload; systemctl --user enable --now esde-romm.timer esde-romm-setup.path esde-romm-mydeck.timer
     cat > "$HOME/.local/share/applications/eflix-free-space.desktop" <<D
 [Desktop Entry]
 Name=E-Flix: Free up space

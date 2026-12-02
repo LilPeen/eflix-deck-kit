@@ -106,6 +106,24 @@ def write_if_changed(p, s):
     open(p + '.tmp', 'w').write(s); os.replace(p + '.tmp', p)
 
 
+def resume_defaults():
+    """Pick up where you left off: RetroArch saves the exact moment when a game closes (also on L3+R3 or STEAM >
+    Exit Game) and loads it next time. Set once; if you turn it off in RetroArch's menu it stays off."""
+    st = load(STATE, {})
+    if st.get('resume_set'):
+        return
+    cfg = os.path.join(HOME, '.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg')
+    if not os.path.exists(cfg):
+        return
+    s = open(cfg, encoding='utf-8', errors='replace').read()
+    for k in ('savestate_auto_save', 'savestate_auto_load'):
+        line = '%s = "true"' % k
+        s = re.sub(r'(?m)^%s = .*$' % k, line, s) if re.search(r'(?m)^%s = ' % k, s) else s.rstrip('\n') + '\n' + line + '\n'
+    write_if_changed(cfg, s)
+    st = load(STATE, {}); st['resume_set'] = time.strftime('%F'); ds.save_json(STATE, st)
+    log('resume: RetroArch now saves and reloads where you left off')
+
+
 def setup():
     wd = os.path.join(E, 'esde-bin')
     os.makedirs(wd, exist_ok=True)
@@ -121,7 +139,9 @@ def setup():
                     '/usr/bin/python3 "$E/esde-romm" fetch "$@"; [ $? = 3 ] && exit 1\n'
                     '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
                     '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
+                    '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" on $$ "$@" </dev/null >/dev/null 2>&1\n'
                     '%s "$@"; rc=$?\n'
+                    '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" off $$ </dev/null >/dev/null 2>&1\n'
                     '"$E/decksync" post "$@" </dev/null >/dev/null 2>&1\n'
                     'exit $rc\n' % (name.lower(), ' '.join(real)))
         os.chmod(w, 0o755)
@@ -154,6 +174,10 @@ def setup():
     s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
     write_if_changed(sysf, s)
     collection()                 # list + "On this Deck" tile
+    try:
+        resume_defaults()
+    except OSError:
+        pass
     esde_settings_collection()   # "On this Deck" on the carousel (skipped while ES-DE is open)
     print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
 
@@ -786,9 +810,14 @@ def gamescope_show(pid, name='E-Flix'):
         threading.Thread(target=work, daemon=True).start()
 
 
+QUIET = False      # background downloads (My Deck): no windows, log only
+
+
 class Progress:
     def __init__(self, title):
         self.p, self.t = None, time.time()
+        if QUIET:
+            return
         try:
             self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + title,
                                        '--percentage=0', '--auto-close', '--width=520'],
@@ -823,6 +852,8 @@ class Progress:
 
 def error(msg):
     log('fetch: ' + msg)
+    if QUIET:
+        return
     try:
         p = subprocess.Popen(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg],
                              env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
@@ -837,6 +868,25 @@ def fetch(args):
     path = ds.find_rom(args)
     if not path or not os.path.isfile(path) or not is_stub(path):
         return 0
+    import fcntl
+    lk = open(os.path.join(os.path.dirname(path), '.' + os.path.basename(path) + '.lock'), 'w')
+    try:
+        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        if QUIET:
+            return 3                       # someone started it: they get the progress window
+        pr = Progress('Already downloading in the background (My Deck)...')
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except OSError:
+                if pr.cancelled():
+                    return 3
+                pr.set(50, 'Already downloading in the background (My Deck), almost there...')
+                time.sleep(1)
+        pr.close()
+        if not is_stub(path):
+            return 0                       # the background download finished it
     rid = stub_rid(path)
     folder = os.path.relpath(os.path.dirname(path), ROMS)
     if not rid or not os.path.exists(ds.TOKEN) or not ds.online(4):
@@ -942,6 +992,51 @@ def fetch(args):
     except Exception:
         pass
     return 0
+
+
+# ---------------- My Deck: games picked on the E-Flix Games site download in the background ----------------
+MYDECK = ('my deck', 'send to deck', 'send to my deck')
+
+
+def mydeck():
+    """Download every game in the person's 'My Deck' collection (made on the E-Flix Games site).
+    Same downloader as start-to-play. Games removed with Game Over are not downloaded again unless started by
+    hand. Keeps 20 GB free."""
+    global QUIET
+    import fcntl
+    lk = open(os.path.join(ds.D, '.mydeck.lock'), 'w')
+    try:
+        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return
+    if not LIBRARY_BROWSE or not ds.sd_ready() or not os.path.exists(ds.TOKEN) or not ds.online(4):
+        return
+    ids = set()
+    for c in ds.api('GET', '/collections') or []:
+        if c.get('name', '').strip().lower() in MYDECK:
+            ids |= set(c.get('rom_ids') or [])
+    if not ids:
+        return
+    st = load(STATE, {})
+    freed = set(st.get('freed', []))
+    where = {}
+    for folder, m in st.get('names', {}).items():
+        for name, rid in m.items():
+            for p in (os.path.join(ROMS, folder, name), os.path.join(ROMS, folder, name + '.m3u')):
+                if rid in ids and os.path.isfile(p) and is_stub(p):
+                    where[rid] = p
+    todo = [(rid, p) for rid, p in where.items() if rid not in freed]
+    if not todo:
+        return
+    log('my deck: %d game(s) to download' % len(todo))
+    QUIET = True
+    for rid, p in sorted(todo, key=lambda x: x[1]):
+        if shutil.disk_usage(ROMS).free < 20e9:
+            log('my deck: SD card almost full (20 GB kept free), stopping'); break
+        try:
+            fetch([p])
+        except Exception as ex:
+            log('my deck: %s: %s' % (os.path.basename(p), str(ex)[:150]))
 
 
 # ---------------- free up space ----------------
@@ -1133,4 +1228,4 @@ if __name__ == '__main__':
     if cmd in ('stubs', 'setup') and not ds.sd_ready():
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,
-     'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo}[cmd]()
+     'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo, 'mydeck': mydeck}[cmd]()

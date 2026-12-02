@@ -13,6 +13,8 @@ trap 'rm -f "$run"' EXIT
 [ -f "$E/esde-romm" ] && { /usr/bin/python3 "$E/esde-romm" fetch "$@" </dev/null; [ $? = 3 ] && exit 1; }
 "$E/decksync" pre "$@" </dev/null >/dev/null 2>&1
 /usr/bin/python3 "$E/padkeys.py" $$ "$(basename "$L" .sh)" </dev/null >/dev/null 2>&1 &
+[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" on $$ "$@" </dev/null >/dev/null 2>&1
 bash "$run" "$@"; rc=$?
+[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" off $$ </dev/null >/dev/null 2>&1
 "$E/decksync" post "$@" </dev/null >/dev/null 2>&1
 exit $rc

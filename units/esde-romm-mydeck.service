@@ -1,0 +1,7 @@
+[Unit]
+Description=E-Flix: download the games in your "My Deck" collection
+After=network-online.target
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/esde-romm mydeck
