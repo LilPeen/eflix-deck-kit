@@ -205,7 +205,8 @@ def all_roms():
                        timeout=120)
             items = r.get('items', []) if isinstance(r, dict) else r
             for it in items:
-                yield folder, it
+                if not it.get('missing_from_fs'):      # file removed from the library: no placeholder for it
+                    yield folder, it
             off += 500
             if not isinstance(r, dict) or off >= (r.get('total') or 0):
                 break
