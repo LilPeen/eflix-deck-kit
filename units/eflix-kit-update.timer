@@ -1,9 +1,10 @@
 [Unit]
 Description=E-Flix Deck Kit self-update (weekly)
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=7d
+# calendar time (not uptime): a Deck that mostly sleeps still checks once a week, right after it wakes up
+OnCalendar=weekly
 Persistent=true
+OnBootSec=10min
 RandomizedDelaySec=1h
 [Install]
 WantedBy=timers.target
