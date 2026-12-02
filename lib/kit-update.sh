@@ -1,0 +1,49 @@
+#!/bin/bash
+# E-Flix Deck Kit: weekly self-update (eflix-kit-update.timer). Replaces ONLY the kit's own scripts that are already
+# installed: it never asks questions, never adds options you didn't pick and never touches your settings or saves.
+# Run it by hand any time:  bash ~/.local/share/eflix/kit-update.sh
+set -u
+REPO=LilPeen/eflix-deck-kit
+K="$HOME/.local/share/eflix-kit"; E="$HOME/.local/share/eflix"; U="$HOME/.config/systemd/user"
+LOG="$HOME/eflix-kit.log"
+log() { echo "$(date '+%F %T') update: $*" >> "$LOG"; }
+
+sha=$(curl -fsS -m 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/main") || { log "offline, skipped"; exit 0; }
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { log "unexpected answer from GitHub, skipped"; exit 0; }
+[ "$(cat "$K/.version" 2>/dev/null)" = "$sha" ] && exit 0
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+curl -fsSL -m 120 "https://codeload.github.com/$REPO/tar.gz/$sha" | tar -xz -C "$tmp" || { log "download failed"; exit 0; }
+N=$(echo "$tmp"/eflix-deck-kit-*); [ -f "$N/kit.sh" ] || { log "download incomplete"; exit 0; }
+
+# check everything first: one broken file = no update this week
+for f in "$N"/*.sh "$N"/lib/*.sh "$N/lib/launch-hook"; do bash -n "$f" 2>/dev/null || { log "check failed: $(basename "$f")"; exit 0; }; done
+for f in "$N"/lib/*.py "$N/lib/esde-romm"; do
+  python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>/dev/null || { log "check failed: $(basename "$f")"; exit 0; }
+done
+
+put() {   # put <source> <dest> <mode>: only if the kit installed it before; new file + rename, so a running game is safe
+  [ -e "$2" ] || return 0
+  cmp -s "$1" "$2" && return 0
+  cp "$1" "$2.new" && chmod "$3" "$2.new" && mv -f "$2.new" "$2" && changed+=("$(basename "$2")")
+}
+changed=()
+put "$N/lib/decksync.py" "$E/decksync" 755
+put "$N/lib/esde-romm" "$E/esde-romm" 755
+for f in launch-hook decksync-hooks.sh padkeys.py deckart.py esde-free.sh pair.sh epic-login.sh rustdesk-awake.sh \
+         eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
+  put "$N/lib/$f" "$E/$f" 755
+done
+for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
+for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
+units=0
+for f in "$N"/units/*; do [ -e "$U/$(basename "$f")" ] && ! cmp -s "$f" "$U/$(basename "$f")" && cp "$f" "$U/" && units=1; done
+[ $units = 1 ] && systemctl --user daemon-reload
+
+# keep the kit folder current too, so running the kit again uses the newest version
+rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old"; echo "$sha" > "$K/.version"
+
+# re-apply what the new scripts set up (same as a normal background run)
+[ -x "$E/decksync-hooks.sh" ] && "$E/decksync-hooks.sh" >/dev/null 2>&1
+[ -x "$E/esde-romm" ] && [ -d "$HOME/ES-DE" ] && python3 "$E/esde-romm" setup >/dev/null 2>&1
+log "updated to ${sha:0:7}${changed:+: ${changed[*]}}"

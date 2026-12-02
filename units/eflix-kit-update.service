@@ -1,0 +1,6 @@
+[Unit]
+Description=E-Flix Deck Kit self-update
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/eflix/kit-update.sh

@@ -243,33 +243,91 @@ def clean_name(n):
     return re.sub(r'\s+', ' ', n).strip(' -') or n
 
 
+SAVE_MARK = '\U0001F4BE '      # floppy: first line of a game's description = its E-Flix Games save status
+
+
+def meta_tags(it):
+    """ES-DE gamelist fields from RomM's metadata (only ones the Canvas theme shows)."""
+    m = it.get('metadatum') or {}
+    out = {}
+    d = m.get('first_release_date')
+    if d:
+        try:
+            out['releasedate'] = time.strftime('%Y%m%dT000000', time.gmtime(d / 1000 if d > 1e11 else d))
+        except (OverflowError, OSError, ValueError):
+            pass
+    if m.get('developers'):
+        out['developer'] = ', '.join(m['developers'][:2])
+    if m.get('publishers'):
+        out['publisher'] = m['publishers'][0]
+    if m.get('genres'):
+        out['genre'] = ', '.join(m['genres'][:2])
+    if m.get('player_count'):
+        out['players'] = str(m['player_count'])
+    return out
+
+
 def gamelist_names(folder, names):
-    """Give games a proper <name>: {rel path: title}. Adds missing entries; replaces a name only when it is still
-    the raw file name or the entry is our own placeholder entry (never a name ES-DE's scraper or you set)."""
+    """Fill games' gamelist entries. names = {rel path: title or {'title', 'meta', 'save', 'card'}}.
+    - title: replaces a name only when it is still the raw file name or the entry is our placeholder entry
+    - meta: {tag: value} added only where the entry has no such tag (never overwrites scraper or your edits)
+    - save: text for the save-status line at the top of the description ('' = remove it)
+    - card: same, but only shown once the game has been played on this Deck (memory-card systems)"""
     gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
     os.makedirs(gd, exist_ok=True)
     gp = os.path.join(gd, 'gamelist.xml')
     s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
         '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
     ours = html.escape(CLOUD.split('(')[0], quote=False)
+    esc = lambda v: html.escape(v, quote=False)
     parts, last, changed, seen = [], 0, 0, set()
     for m in re.finditer(r'<game>(.*?)</game>', s, re.S):
-        body = m.group(1)
+        body0 = body = m.group(1)
         pm = re.search(r'<path>\./([^<]*)</path>', body)
         rel = html.unescape(pm.group(1)) if pm else None
-        if rel in names:
-            seen.add(rel)
-            title = clean_name(names[rel])
+        if rel not in names:
+            continue
+        seen.add(rel)
+        v = names[rel] if isinstance(names[rel], dict) else {'title': names[rel]}
+        if v.get('title'):
+            title = clean_name(v['title'])
             n = re.search(r'<name>([^<]*)</name>', body)
             cur = html.unescape(n.group(1)) if n else None
             raw = os.path.splitext(os.path.basename(rel))[0]
             if cur != title and (cur in (None, raw, os.path.basename(rel)) or ours in body):
-                tag = '<name>%s</name>' % html.escape(title, quote=False)
+                tag = '<name>%s</name>' % esc(title)
                 body = body.replace(n.group(0), tag, 1) if n else '\n\t\t' + tag + body
-                parts.append(s[last:m.start(1)] + body); last = m.end(1); changed += 1
+        for tag, val in (v.get('meta') or {}).items():
+            if '<%s>' % tag not in body and val:
+                body = body.rstrip('\n\t') + '\n\t\t<%s>%s</%s>\n\t' % (tag, esc(val), tag)
+        if 'save' in v or 'card' in v:
+            line = v.get('save') or (v.get('card') if '<lastplayed>' in body else '') or ''
+            dm = re.search(r'<desc>(.*?)</desc>', body, re.S)
+            old = html.unescape(dm.group(1)) if dm else ''
+            rest = re.sub(r'^' + re.escape(SAVE_MARK) + r'[^\n]*\n*', '', old)
+            if not rest.strip():
+                rest = v.get('summary') or ''        # games copied in by hand never got RomM's description
+            want = (SAVE_MARK + line + '\n\n' + rest) if line else rest
+            if want != old:
+                tag = '<desc>%s</desc>' % esc(want.rstrip('\n') if not rest else want)
+                body = body.replace(dm.group(0), tag, 1) if dm else body.rstrip('\n\t') + '\n\t\t' + tag + '\n\t'
+        if body != body0:
+            parts.append(s[last:m.start(1)] + body); last = m.end(1); changed += 1
     s = ''.join(parts) + s[last:]
-    add = ['\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n\t</game>\n' % (
-        html.escape(rel, quote=False), html.escape(clean_name(t), quote=False)) for rel, t in names.items() if rel not in seen]
+    add = []
+    for rel, v in names.items():
+        if rel in seen:
+            continue
+        v = v if isinstance(v, dict) else {'title': v}
+        x = '\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n' % (esc(rel), esc(clean_name(v.get('title') or
+                                                                                         os.path.splitext(os.path.basename(rel))[0])))
+        for tag, val in (v.get('meta') or {}).items():
+            if val:
+                x += '\t\t<%s>%s</%s>\n' % (tag, esc(val), tag)
+        d = ((SAVE_MARK + v['save'] + '\n\n') if v.get('save') else '') + (v.get('summary') or '')
+        if d.strip():
+            x += '\t\t<desc>%s</desc>\n' % esc(d.strip())
+        add.append(x + '\t</game>\n')
     if add:
         if '</gameList>' not in s:
             s += '<gameList>\n</gameList>\n'
@@ -277,6 +335,41 @@ def gamelist_names(folder, names):
     if changed or add:
         open(gp + '.tmp', 'w', encoding='utf-8').write(s); os.replace(gp + '.tmp', gp)
     return changed + len(add)
+
+
+def saveinfo():
+    """Quick pass (every 15 min with save sync): refresh the save-status line of games on the Deck. No RomM calls."""
+    if esde_running():
+        return
+    saves, cards = save_lines()
+    idx = ds.load(ds.STATE, {}).get('index', {})
+    per = {}
+    for path, rid in idx.items():
+        for folder in sorted(set(SYSTEMS.values()), key=len, reverse=True):
+            base = os.path.join(ROMS, folder) + os.sep
+            if path.startswith(base):
+                if os.path.isfile(path) and not is_stub(path):
+                    v = {'save': saves.get(str(rid), '')}
+                    if folder in ('gc', 'ps2'):
+                        v['card'] = cards.get(folder, '')
+                    per.setdefault(folder, {})[path[len(base):]] = v
+                break
+    for folder, v in per.items():
+        gamelist_names(folder, v)
+
+
+def save_lines():
+    """{rom id: save-status text} and {card system: text} from save sync's own records."""
+    try:
+        dsst = ds.load(ds.STATE, {})
+    except Exception:
+        return {}, {}
+    when = lambda t: time.strftime('%b %-d, %Y %-I:%M %p', time.localtime(t))
+    games = {rid: 'Save backed up to E-Flix Games \u00b7 %s' % when(r['at'])
+             for rid, r in dsst.get('games', {}).items() if r.get('remote_id') and r.get('at')}
+    cards = {c: 'Memory card backed up to E-Flix Games \u00b7 %s' % when(r['at'])
+             for c, r in dsst.get('cards', {}).items() if r.get('at') and r.get('card_id')}
+    return games, cards
 
 
 def gamelist_add(folder, entries):
@@ -334,6 +427,7 @@ def covers(todo, budget_s=2400):
     media = ds.emudeck_path('esdeMediaPath', '') or os.path.join(ds.EMU, 'tools/downloaded_media')
     base = base_url()[:-4]
     t0 = time.time()
+    todo = [(j[0], j[1], j[2]) if len(j) == 3 or j[3] == 'covers' else (j[0], j[3] + '\0' + j[1], j[2]) for j in todo]
     todo = sorted(todo, key=lambda x: FIRST.index(x[0]) if x[0] in FIRST else 99)
     seen, uniq = set(), []
     for job in todo:                 # two RomM entries with the same file name: the first one owns the cover
@@ -341,8 +435,13 @@ def covers(todo, budget_s=2400):
             seen.add((job[0], job[1])); uniq.append(job)
     todo = uniq
     sig = load(COVERSIG, {})        # cover file -> RomM url it came from ('?ts=' changes when RomM's art changes)
-    def k(f, st_):
-        return os.path.join(f.split('/')[0], st_)
+    def k(f, st_):           # sig key: '<system>/<stem>' for covers, '<system>/screenshots/<stem>' for others
+        kind, _, stem = st_.rpartition('\0')
+        return os.path.join(f.split('/')[0], *([kind] if kind else []), stem)
+
+    def dest_of(f, st_):
+        kind, _, stem = st_.rpartition('\0')
+        return os.path.join(media, f.split('/')[0], kind or 'covers', stem + '.png')
 
     def same(old, new):
         # RomM's '?ts=' moves on every metadata scan: only covers of games on the Deck (big) follow it;
@@ -354,15 +453,14 @@ def covers(todo, budget_s=2400):
         return old == new
     todo = [(f, st_, u) for f, st_, u in todo
             if not same(sig.get(k(f, st_)), u) and (
-                not os.path.exists(os.path.join(media, f.split('/')[0], 'covers', st_ + '.png')) or
+                not os.path.exists(dest_of(f, st_)) or
                 k(f, st_) in sig or '/big.' in u)]
 
     def one(job):
         folder, stem, url = job
         if time.time() - t0 > budget_s:
             return 0
-        d = os.path.join(media, folder.split('/')[0], 'covers')
-        dest = os.path.join(d, stem + '.png')
+        dest = dest_of(folder, stem)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         try:
             u = base + url.split('?')[0]
@@ -371,7 +469,7 @@ def covers(todo, budget_s=2400):
                 b = r.read()
             if b[:4] == b'\x89PNG' or b[:3] == b'\xff\xd8\xff':
                 open(dest + '.tmp', 'wb').write(b); os.replace(dest + '.tmp', dest)
-                got[os.path.join(folder.split('/')[0], stem)] = url
+                got[k(folder, stem)] = url
                 return 1
         except Exception:
             pass
@@ -408,7 +506,9 @@ def stubs():
                 for g in os.listdir(gd):
                     if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(gd, g)):
                         rel = it['fs_name'] + '/' + g
-                        folder_games.setdefault(folder, {})[rel] = it.get('name') or it['fs_name']
+                        folder_games.setdefault(folder, {})[rel] = {'title': it.get('name') or it['fs_name'],
+                                                                    'meta': meta_tags(it), 'rid': it['id'],
+                                                                    'summary': it.get('summary') or ''}
                         if it.get('path_cover_small'):
                             cover_todo.append((folder, os.path.splitext(rel)[0], it.get('path_cover_large') or it['path_cover_small']))
             continue
@@ -445,7 +545,12 @@ def stubs():
                             if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(cp, g)):
                                 real_names.setdefault(folder, {})[cand + '/' + g] = it.get('name') or cand
                     elif os.path.isfile(cp) and not is_stub(cp):
-                        real_names.setdefault(folder, {})[cand] = it.get('name') or cand
+                        real_names.setdefault(folder, {})[cand] = {'title': it.get('name') or cand,
+                                                                   'meta': meta_tags(it), 'rid': it['id'],
+                                                                    'summary': it.get('summary') or ''}
+                        shots = it.get('merged_screenshots') or []
+                        if shots and str(shots[0]).startswith('/assets/'):
+                            cover_todo.append((folder, os.path.splitext(cand)[0], shots[0], 'screenshots'))
             if real_there or os.path.exists(p):
                 if not real_there:
                     new.append((name, it))   # placeholder exists: still make sure it is in the gamelist
@@ -458,7 +563,7 @@ def stubs():
         st.setdefault('placeholders', {})
         if not esde_running():
             gamelist_add(folder, new)
-            gamelist_names(folder, {n: it.get('name') or n for n, it in items
+            gamelist_names(folder, {n: {'title': it.get('name') or n, 'meta': meta_tags(it)} for n, it in items
                                     if os.path.exists(os.path.join(d, n)) and is_stub(os.path.join(d, n))})
     # placeholders whose game left RomM
     for folder in SYSTEMS.values():
@@ -486,7 +591,14 @@ def stubs():
                 stem = os.path.splitext(f)[0]
                 if clean_name(stem) != stem:
                     rn[f] = stem
+        saves, cards = save_lines()
+        card_of = {'gc': cards.get('gc'), 'ps2': cards.get('ps2')}
         for folder, rn in real_names.items():
+            for rel, v in rn.items():
+                if isinstance(v, dict):
+                    v['save'] = saves.get(str(v.pop('rid', None)), '')
+                    if folder in card_of:
+                        v['card'] = card_of[folder] or ''
             if rn:
                 gamelist_names(folder, rn)
         by = {}
@@ -1020,4 +1132,4 @@ if __name__ == '__main__':
     if cmd in ('stubs', 'setup') and not ds.sd_ready():
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,
-     'free-list': free_list, 'theme': theme}[cmd]()
+     'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo}[cmd]()

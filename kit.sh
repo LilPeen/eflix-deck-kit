@@ -43,7 +43,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   TRUE games   "E-Optimizer: best settings for every game you have installed (+ a desktop button for new games)" \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
-  FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, games only, save sync from ES-DE, View+Menu quits to the list, 'Game Over' cleanup tile, Emulation tab in Steam" \
+  FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, every E-Flix Games game ready to download, L3+R3 quits to the list, 'Game Over' cleanup tile, Emulation tab in Steam" \
   FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
   FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
@@ -51,6 +51,16 @@ PICK=$(z --list --checklist --width=760 --height=460 \
 has() { [[ " $PICK " == *" $1 "* ]]; }
 say "picked: $PICK"
 DONE=(); SKIP=()
+
+# ---------- E-Flix Games: what it is (no address here on purpose) ----------
+if has romm || has esde; then
+  z --info --width=520 --text="<b>About E-Flix Games</b>\n\nE-Flix Games is a private game library: thousands of retro and console games you can play in a browser, on the TV, or here on your Deck.\n\nWith an account, this kit:\n  • lists every game in ES-DE, and downloads one the first time you start it\n  • keeps your saves in sync, so you can stop on the Deck and carry on on the TV or in a browser (and back)\n  • backs up every save, so a lost or wiped Deck never loses your progress\n\nYou'll need the E-Flix Games address and an account. If you don't have them, ask the person who sent you this kit.\n(No account? Everything else still works; save sync just waits until you add one.)"
+fi
+
+# ---------- kit self-update (everyone) ----------
+install -m755 "$K/lib/kit-update.sh" "$E/kit-update.sh"
+cp "$K/units/eflix-kit-update.service" "$K/units/eflix-kit-update.timer" "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload; systemctl --user enable --now eflix-kit-update.timer >/dev/null 2>&1
 
 # ---------- Decky + plugins ----------
 if has decky; then

@@ -1,0 +1,9 @@
+[Unit]
+Description=E-Flix Deck Kit self-update (weekly)
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=7d
+Persistent=true
+RandomizedDelaySec=1h
+[Install]
+WantedBy=timers.target

@@ -4,3 +4,4 @@ Description=E-Flix Games save sync (catch-up)
 Type=oneshot
 ExecStartPre=-%h/.local/share/eflix/decksync-hooks.sh
 ExecStart=%h/.local/share/eflix/decksync sync
+ExecStartPost=-/bin/sh -c '[ -f %h/.local/share/eflix/esde-romm ] && /usr/bin/python3 %h/.local/share/eflix/esde-romm saveinfo'
