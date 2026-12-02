@@ -152,7 +152,7 @@ def setup():
                   '    <theme>%s</theme>\n  </system>\n' % (name, full, hide, name, name))
     s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
     write_if_changed(sysf, s)
-    esde_settings_collection()   # "Downloaded Games" on the carousel (skipped while ES-DE is open)
+    esde_settings_collection()   # "On this Deck" on the carousel (skipped while ES-DE is open)
     print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
 
 
@@ -178,7 +178,7 @@ def theme():
     want = [('string', 'Theme', 'canvas-es-de'), ('string', 'ThemeSet', 'canvas-es-de'),
             ('string', 'ThemeVariant', 'carousel-grid-detailed'), ('bool', 'ShowHiddenFiles', 'false'),
             ('string', 'CollectionSystemsAuto', 'favorites,lastplayed'),
-            ('string', 'CollectionSystemsCustom', 'Downloaded Games,On this Deck'), ('string', 'CollectionCustomGrouping', 'never')]
+            ('string', 'CollectionSystemsCustom', 'On this Deck'), ('string', 'CollectionCustomGrouping', 'never')]
     for kind, name, val in want:
         tag = '<%s name="%s" value="%s" />' % (kind, name, val)
         pat = r'<%s name="%s" value="[^"]*" />' % (kind, name)
@@ -381,8 +381,8 @@ def stubs():
     collection()
 
 
-COLL = 'Downloaded Games'
-COLLS = (COLL, 'On this Deck')     # same list under two names (owner kept both, 2026-12-02)
+COLL = 'On this Deck'
+COLLS = (COLL,)
 GAME_EXT_SWITCH = ('.nsp', '.xci', '.nsz', '.xcz')
 
 
@@ -395,7 +395,7 @@ def esde_settings_collection():
     y = x
     m = re.search(r'<string name="CollectionSystemsCustom" value="([^"]*)" />', y)
     if m:
-        names = [n for n in m.group(1).split(',') if n]
+        names = [n for n in m.group(1).split(',') if n and n != 'Downloaded Games']   # briefly used 2026-12-02
         for c in reversed(COLLS):
             if c not in names:
                 names.insert(0, c)
@@ -415,7 +415,7 @@ def esde_settings_collection():
 
 
 def collection():
-    """ES-DE custom collection 'Downloaded Games' (own carousel entry) = every real game on this Deck."""
+    """ES-DE custom collection 'On this Deck' (own carousel entry) = every real (downloaded) game."""
     out = []
     for folder in sorted(set(SYSTEMS.values())):
         d = os.path.join(ROMS, folder)
@@ -438,6 +438,8 @@ def collection():
     for c in COLLS:
         cf = os.path.join(cd, 'custom-%s.cfg' % c)
         open(cf + '.tmp', 'w').write(''.join(x + '\n' for x in out)); os.replace(cf + '.tmp', cf)
+    if os.path.exists(os.path.join(cd, 'custom-Downloaded Games.cfg')):    # briefly used 2026-12-02
+        os.replace(os.path.join(cd, 'custom-Downloaded Games.cfg'), os.path.join(ds.D, 'custom-Downloaded Games.cfg.old'))
     esde_settings_collection()
 
 
@@ -619,7 +621,7 @@ def fetch(args):
     ds.save_json(ds.STATE, s2)
     log('fetch: downloaded %s (%s, %.0f MB/s)' % (rom.get('name'), gb(total), total / 1e6 / max(1, time.time() - t0)))
     try:
-        collection()      # shows up under Downloaded Games the next time ES-DE starts
+        collection()      # shows up under On this Deck the next time ES-DE starts
     except Exception:
         pass
     return 0
