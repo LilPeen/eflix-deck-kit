@@ -33,7 +33,7 @@ You can run it again any time. Every step checks what is already there and only 
 | **RustDesk** | Remote-help app (Desktop Mode). The Deck won't go to sleep while someone is connected. Set a permanent password in RustDesk → Settings → Security if you want that. |
 | **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop icons into `~/eflix-kit-old-<date>`. Nothing is deleted. |
 
-**Controller shortcuts in any emulator started from ES-DE:** hold **View + Menu** for 1 second to quit back to the list. DS and 3DS: **R3** (right stick click) swaps the screens, **L3** changes the 3DS screen layout.
+**Controller shortcuts in any emulator started from ES-DE:** hold **both stick clicks (L3 + R3)** for 1 second to quit back to the list (View + Menu also works, but the game sees it). DS and 3DS: tap **R3** to swap the screens, tap **L3** to change the 3DS screen layout.
 
 
 ## Good to know

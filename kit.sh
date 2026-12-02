@@ -107,7 +107,7 @@ fi
 # ---------- E-Flix Games save sync ----------
 if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
-  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$E/"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
@@ -143,7 +143,7 @@ if has romm; then
   LD=$(grep -oP '^emulationPath="?\K[^"]*' "$HOME/.config/EmuDeck/settings.sh" 2>/dev/null | head -1)/tools/launchers
   if [ -d "$LD" ]; then
     { echo '[Unit]'; echo 'Description=E-Flix: re-add save-sync hook when EmuDeck rewrites its launchers'; echo '[Path]'
-      for f in eden retroarch cemu rpcs3 ppsspp duckstation melonds; do echo "PathChanged=$LD/$f.sh"; done
+      for f in "$LD"/*.sh; do case "$f" in */.eflix-run-*) ;; *) echo "PathChanged=$f" ;; esac; done
       echo '[Install]'; echo 'WantedBy=default.target'; } > "$HOME/.config/systemd/user/decksync-rehook.path"
     printf '[Unit]\nDescription=E-Flix: re-add save-sync hook to EmuDeck launchers\n[Service]\nType=oneshot\nExecStartPre=/bin/sleep 2\nExecStart=%%h/.local/share/eflix/decksync-hooks.sh\n' > "$HOME/.config/systemd/user/decksync-rehook.service"
     systemctl --user daemon-reload; systemctl --user enable --now decksync-rehook.path
@@ -239,7 +239,7 @@ fi
 # ---------- ES-DE makeover (after EmuDeck) ----------
 if has esde; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"            # wrappers call it (save sync is idle until paired)
-  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$E/"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
   install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"

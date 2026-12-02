@@ -1,0 +1,15 @@
+#!/bin/bash
+# E-Flix hook for EmuDeck launchers: launch-hook <launcher.sh> <args...>
+# EmuDeck's launchers rewrite themselves while running (launcherInit -> update_launchers). Bash reads a script as it
+# goes, so a rewrite mid-run makes it skip lines (the emulator never starts). We run a private copy instead.
+L="$1"; shift
+E="$HOME/.local/share/eflix"
+run="$(dirname "$L")/.eflix-run-$(basename "$L" .sh)-$$.sh"      # same folder: some launchers look up their own path
+sed '/^# >>> eflix-/,/^# <<< eflix-/d' "$L" > "$run" && chmod +x "$run" || { rm -f "$run"; exec bash "$L" "$@"; }
+trap 'rm -f "$run"' EXIT
+/usr/bin/python3 "$E/esde-romm" fetch "$@" </dev/null || exit 1
+"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1
+/usr/bin/python3 "$E/padkeys.py" $$ "$(basename "$L" .sh)" </dev/null >/dev/null 2>&1 &
+bash "$run" "$@"; rc=$?
+"$E/decksync" post "$@" </dev/null >/dev/null 2>&1
+exit $rc

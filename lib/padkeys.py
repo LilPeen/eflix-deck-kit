@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """E-Flix controller hotkeys for any emulator started from ES-DE (stdlib only).
    padkeys.py <owner pid> <emulator name>
-   Hold View + Menu for 1 second -> quit the game (every emulator, back to ES-DE)
-   DS / 3DS: R3 (right stick click) -> swap screens, L3 -> next screen layout (3DS)
+   Hold BOTH stick clicks (L3 + R3) for 1 second -> quit the game (every emulator, back to ES-DE)
+   (holding View + Menu also works, but the game sees those buttons)
+   DS / 3DS: tap R3 (right stick click) -> swap screens, tap L3 -> next screen layout (3DS)
 Runs until the owner process ends. Reads the controller from /dev/input (no extra packages)."""
 import glob, os, select, signal, struct, subprocess, sys, time
 
@@ -57,8 +58,10 @@ def quit_game():
 
 
 def key(k):
+    # press, hold briefly, release: some emulators poll hotkeys once a frame and miss an instant tap
     if k:
-        subprocess.run(['xdotool', 'key', '--clearmodifiers', k], capture_output=True, timeout=5)
+        subprocess.run(['xdotool', 'keydown', '--clearmodifiers', k, 'sleep', '0.12', 'keyup', k],
+                       capture_output=True, timeout=5)
 
 
 def pads():
@@ -82,7 +85,7 @@ def pads():
 
 
 def main():
-    fds, state, combo_at, rescan = {}, {}, None, 0
+    fds, state, combo_at, rescan, both = {}, {}, None, 0, set()
     while alive(OWNER):
         if time.time() > rescan:            # Steam's virtual pad appears when the game starts; re-check
             for path, fd in pads().items():
@@ -105,10 +108,16 @@ def main():
                 if typ != EV_KEY:
                     continue
                 st = state.setdefault(fd, set())
+                if val and {BTN_THUMBL, BTN_THUMBR} <= (st | {code}):
+                    both.add(fd)                   # both sticks went down together: a quit, not a tap
                 (st.add if val else st.discard)(code)
-                if val == 1 and code in (BTN_THUMBR, BTN_THUMBL) and EMU in KEYS:
-                    key(KEYS[EMU][0] if code == BTN_THUMBR else KEYS[EMU][1])
-        held = any({BTN_SELECT, BTN_START} <= s for s in state.values())
+                if val == 0 and code in (BTN_THUMBR, BTN_THUMBL):
+                    if fd in both:
+                        if not st & {BTN_THUMBL, BTN_THUMBR}:
+                            both.discard(fd)
+                    elif EMU in KEYS:             # a single stick tap (on release)
+                        key(KEYS[EMU][0] if code == BTN_THUMBR else KEYS[EMU][1])
+        held = any({BTN_SELECT, BTN_START} <= s or {BTN_THUMBL, BTN_THUMBR} <= s for s in state.values())
         if held:
             combo_at = combo_at or time.time()
             if time.time() - combo_at >= HOLD:
