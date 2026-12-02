@@ -178,7 +178,7 @@ def theme():
     want = [('string', 'Theme', 'canvas-es-de'), ('string', 'ThemeSet', 'canvas-es-de'),
             ('string', 'ThemeVariant', 'carousel-grid-detailed'), ('bool', 'ShowHiddenFiles', 'false'),
             ('string', 'CollectionSystemsAuto', 'favorites,lastplayed'),
-            ('string', 'CollectionSystemsCustom', 'Downloaded Games'), ('string', 'CollectionCustomGrouping', 'never')]
+            ('string', 'CollectionSystemsCustom', 'Downloaded Games,On this Deck'), ('string', 'CollectionCustomGrouping', 'never')]
     for kind, name, val in want:
         tag = '<%s name="%s" value="%s" />' % (kind, name, val)
         pat = r'<%s name="%s" value="[^"]*" />' % (kind, name)
@@ -382,6 +382,7 @@ def stubs():
 
 
 COLL = 'Downloaded Games'
+COLLS = (COLL, 'On this Deck')     # same list under two names (owner kept both, 2026-12-02)
 GAME_EXT_SWITCH = ('.nsp', '.xci', '.nsz', '.xcz')
 
 
@@ -394,13 +395,14 @@ def esde_settings_collection():
     y = x
     m = re.search(r'<string name="CollectionSystemsCustom" value="([^"]*)" />', y)
     if m:
-        names = [n for n in m.group(1).split(',') if n and n != 'On this Deck']
-        if COLL not in names:
-            names.insert(0, COLL)
+        names = [n for n in m.group(1).split(',') if n]
+        for c in reversed(COLLS):
+            if c not in names:
+                names.insert(0, c)
         y = y.replace(m.group(0), '<string name="CollectionSystemsCustom" value="%s" />' % ','.join(names))
     else:
-        y = y.replace('</config>', '<string name="CollectionSystemsCustom" value="%s" />\n</config>' % COLL) \
-            if '</config>' in y else y + '<string name="CollectionSystemsCustom" value="%s" />\n' % COLL
+        y = y.replace('</config>', '<string name="CollectionSystemsCustom" value="%s" />\n</config>' % ','.join(COLLS)) \
+            if '</config>' in y else y + '<string name="CollectionSystemsCustom" value="%s" />\n' % ','.join(COLLS)
     if re.search(r'<string name="CollectionCustomGrouping" value="[^"]*" />', y):
         y = re.sub(r'<string name="CollectionCustomGrouping" value="[^"]*" />',
                    '<string name="CollectionCustomGrouping" value="never" />', y)
@@ -433,11 +435,9 @@ def collection():
             out.append(p)
     cd = os.path.join(ESDE, 'collections')
     os.makedirs(cd, exist_ok=True)
-    cf = os.path.join(cd, 'custom-%s.cfg' % COLL)
-    open(cf + '.tmp', 'w').write(''.join(x + '\n' for x in out)); os.replace(cf + '.tmp', cf)
-    old = os.path.join(cd, 'custom-On this Deck.cfg')   # the name before 2026-12-02
-    if os.path.exists(old):
-        os.replace(old, os.path.join(ds.D, 'custom-On this Deck.cfg.old'))
+    for c in COLLS:
+        cf = os.path.join(cd, 'custom-%s.cfg' % c)
+        open(cf + '.tmp', 'w').write(''.join(x + '\n' for x in out)); os.replace(cf + '.tmp', cf)
     esde_settings_collection()
 
 
