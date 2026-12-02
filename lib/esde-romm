@@ -998,6 +998,24 @@ def fetch(args):
 MYDECK = ('my deck', 'send to deck', 'send to my deck')
 
 
+def make_mydeck():
+    """Hands-free: create the person's empty 'My Deck' collection on the E-Flix Games site (once)."""
+    st = load(STATE, {})
+    if st.get('mydeck_made'):
+        return
+    body = urllib.parse.urlencode({'name': 'My Deck', 'description':
+                                   'Games in here download to your Steam Deck by themselves (E-Flix Deck Kit).'}).encode()
+    req = urllib.request.Request(ds.ROMM + '/collections', data=body, method='POST', headers=dict(
+        ds.UA, Authorization='Bearer ' + open(ds.TOKEN).read().strip(),
+        **{'Content-Type': 'application/x-www-form-urlencoded'}))
+    try:
+        urllib.request.urlopen(req, timeout=30).read()
+        log('my deck: created your "My Deck" collection on E-Flix Games')
+    except urllib.error.HTTPError as ex:
+        log('my deck: could not create the collection (%s); make one called "My Deck" on the site' % ex.code)
+    st = load(STATE, {}); st['mydeck_made'] = time.strftime('%F'); ds.save_json(STATE, st)
+
+
 def mydeck():
     """Download every game in the person's 'My Deck' collection (made on the E-Flix Games site).
     Same downloader as start-to-play. Games removed with Game Over are not downloaded again unless started by
@@ -1011,10 +1029,13 @@ def mydeck():
         return
     if not LIBRARY_BROWSE or not ds.sd_ready() or not os.path.exists(ds.TOKEN) or not ds.online(4):
         return
-    ids = set()
+    ids, found = set(), False
     for c in ds.api('GET', '/collections') or []:
         if c.get('name', '').strip().lower() in MYDECK:
+            found = True
             ids |= set(c.get('rom_ids') or [])
+    if not found:
+        make_mydeck()
     if not ids:
         return
     st = load(STATE, {})

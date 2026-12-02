@@ -40,7 +40,7 @@ TITLES = os.path.join(D, 'titles.json')   # learned save folders per game (own f
 HIST = os.path.join(D, 'history')
 LOG = os.path.join(D, 'decksync.log')
 SCOPES = ['roms.read', 'platforms.read', 'assets.read', 'assets.write', 'devices.read', 'devices.write',
-          'collections.read', 'me.read']
+          'collections.read', 'collections.write', 'me.read']   # collections.write: makes the 'My Deck' collection
 
 
 def emudeck_path(key, default):
