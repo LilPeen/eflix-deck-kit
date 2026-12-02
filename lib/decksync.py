@@ -36,6 +36,7 @@ HOME = os.path.expanduser('~')
 D = os.path.join(HOME, '.local/share/eflix/decksync-data')
 TOKEN = os.path.join(D, '.romm-token')
 STATE = os.path.join(D, 'state.json')
+TITLES = os.path.join(D, 'titles.json')   # learned save folders per game (own file: state.json is rewritten often)
 HIST = os.path.join(D, 'history')
 LOG = os.path.join(D, 'decksync.log')
 SCOPES = ['roms.read', 'platforms.read', 'assets.read', 'assets.write', 'devices.read', 'devices.write',
@@ -361,8 +362,7 @@ def local_files(e):
     root = zip_root(e['folder'], info)
     if not root or not os.path.isdir(root):
         return {}
-    st = load(STATE, {})
-    dirs = st.get('titles', {}).get(str(e['rid']))  # learned title save dirs (relative to root)
+    dirs = titles().get(str(e['rid']))  # learned title save dirs (relative to root)
     out = {}
     if dirs:
         for rel in dirs + info.get('always', []):
@@ -402,10 +402,15 @@ def learn_titles(e, files_rel):
             if len(parts) > i + 1:
                 dirs.add('/'.join(parts[:i + 2]))  # savedata/<SERIAL...>
     if dirs:
-        st = load(STATE, {})
-        cur = set(st.setdefault('titles', {}).get(str(e['rid']), []))
-        st['titles'][str(e['rid'])] = sorted(cur | dirs)
-        save_json(STATE, st)
+        t = titles()
+        t[str(e['rid'])] = sorted(set(t.get(str(e['rid']), [])) | dirs)
+        save_json(TITLES, t)
+
+
+def titles():
+    if not os.path.exists(TITLES):            # older versions kept these inside state.json
+        save_json(TITLES, load(STATE, {}).get('titles', {}))
+    return load(TITLES, {})
 
 
 def backup_local(e, files):
@@ -447,6 +452,20 @@ def pull(e, s, st):
         names = [n for n in z.namelist() if not n.endswith('/') and n != '.broker-manifest.json'
                  and any(n.startswith(t + '/') for t in info['subtrees'])]
         learn_titles(e, names)
+        rr = os.path.normpath(root) + os.sep
+        there = {n: os.path.normpath(os.path.join(root, n)) for n in names}
+        there = {n: p for n, p in there.items() if p.startswith(rr) and os.path.isfile(p)}
+        if there:
+            # back up what the archive is about to replace (also saves the sync never saw before)
+            backup_local(e, dict(cur, **{n: open(p, 'rb').read() for n, p in there.items()}))
+            rec0 = st.get('games', {}).get(str(e['rid']), {})
+            newest = max(os.path.getmtime(p) for p in there.values())
+            if not rec0.get('remote_id') and newest > ts(s.get('updated_at')) and \
+                    any(open(p, 'rb').read() != z.read(n) for n, p in there.items()):
+                # first sync of this game and the Deck's save is newer: keep it and upload it instead
+                log('kept the newer Deck save for %s (first sync)' % e['stem'])
+                push(e, st)
+                return
         for n in names:
             dest = os.path.normpath(os.path.join(root, n))
             if not dest.startswith(os.path.normpath(root) + os.sep):
@@ -503,7 +522,9 @@ def reconcile(e, st, prefer_pull):
     elif local_changed and not remote_changed:
         push(e, st, files)
     elif local_changed and remote_changed:
-        lt = max([os.path.getmtime(p) for p in files if os.path.isabs(p)] or [rec.get('at', 0)])
+        root = zip_root(e['folder'], P[e['folder']][2]) or ''
+        lt = max([os.path.getmtime(p if os.path.isabs(p) else os.path.join(root, p)) for p in files
+                  if os.path.exists(p if os.path.isabs(p) else os.path.join(root, p))] or [rec.get('at', 0)])
         if prefer_pull and ts(s.get('updated_at')) >= lt:
             pull(e, s, st)
         elif ts(s.get('updated_at')) > lt:

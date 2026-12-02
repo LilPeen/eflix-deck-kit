@@ -118,7 +118,7 @@ def setup():
         with open(w, 'w') as f:
             f.write('#!/bin/bash\n# E-Flix wrapper for ES-DE (esde-romm setup): fetch placeholder -> save sync -> emulator\n'
                     'E="$HOME/.local/share/eflix"\n'
-                    '/usr/bin/python3 "$E/esde-romm" fetch "$@" || exit 1\n'
+                    '/usr/bin/python3 "$E/esde-romm" fetch "$@"; [ $? = 3 ] && exit 1\n'
                     '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
                     '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
                     '%s "$@"; rc=$?\n'
@@ -141,7 +141,7 @@ def setup():
     hide = os.path.join(E, 'esde-empty')
     os.makedirs(hide, exist_ok=True)
     sysf = os.path.join(ESDE, 'custom_systems', 'es_systems.xml')
-    s = open(sysf).read()
+    s = open(sysf).read() if os.path.exists(sysf) else '<?xml version="1.0"?>\n<systemList>\n</systemList>\n'
     s = re.sub(r'\s*<!-- >>> eflix -->.*?<!-- <<< eflix -->', '', s, flags=re.S)
     extra = ''
     for name, full in (('emulators', 'Emulators'), ('remoteplay', 'Remote Play'), ('desktop', 'Desktop'),
@@ -178,14 +178,17 @@ def theme():
         print('close ES-DE first'); return
     s = open(sf).read()
     want = [('string', 'Theme', 'canvas-es-de'), ('string', 'ThemeSet', 'canvas-es-de'),
-            ('string', 'ThemeVariant', 'carousel-grid-detailed'), ('bool', 'ShowHiddenFiles', 'false'),
-            ('string', 'CollectionSystemsAuto', 'favorites,lastplayed'),
-            ('string', 'CollectionSystemsCustom', 'On this Deck'), ('string', 'CollectionCustomGrouping', 'never')]
+            ('bool', 'ShowHiddenFiles', 'false')]
+    if 'value="canvas-es-de"' not in s:           # first switch to Canvas: our layout; later your own choice stays
+        want.append(('string', 'ThemeVariant', 'carousel-grid-detailed'))
+    if 'name="CollectionSystemsAuto"' not in s:      # only a first-time default; your own picks stay
+        want.append(('string', 'CollectionSystemsAuto', 'favorites,lastplayed'))
     for kind, name, val in want:
         tag = '<%s name="%s" value="%s" />' % (kind, name, val)
         pat = r'<%s name="%s" value="[^"]*" />' % (kind, name)
         s = re.sub(pat, tag, s) if re.search(pat, s) else s.rstrip() + '\n' + tag + '\n'
     write_if_changed(sf, s)
+    esde_settings_collection()        # adds "On this Deck" next to your own collections
     print('theme: Canvas set')
 
 
@@ -332,11 +335,27 @@ def covers(todo, budget_s=2400):
     base = base_url()[:-4]
     t0 = time.time()
     todo = sorted(todo, key=lambda x: FIRST.index(x[0]) if x[0] in FIRST else 99)
+    seen, uniq = set(), []
+    for job in todo:                 # two RomM entries with the same file name: the first one owns the cover
+        if (job[0], job[1]) not in seen:
+            seen.add((job[0], job[1])); uniq.append(job)
+    todo = uniq
     sig = load(COVERSIG, {})        # cover file -> RomM url it came from ('?ts=' changes when RomM's art changes)
+    def k(f, st_):
+        return os.path.join(f.split('/')[0], st_)
+
+    def same(old, new):
+        # RomM's '?ts=' moves on every metadata scan: only covers of games on the Deck (big) follow it;
+        # a big cover already there is never swapped for the small one of the same game
+        if not old:
+            return False
+        if '/small.' in new:
+            return old.split('/cover/')[0] == new.split('/cover/')[0]
+        return old == new
     todo = [(f, st_, u) for f, st_, u in todo
-            if sig.get(os.path.join(f.split('/')[0], st_)) != u and (
+            if not same(sig.get(k(f, st_)), u) and (
                 not os.path.exists(os.path.join(media, f.split('/')[0], 'covers', st_ + '.png')) or
-                os.path.join(f.split('/')[0], st_) in sig or '/big.' in u)]
+                k(f, st_) in sig or '/big.' in u)]
 
     def one(job):
         folder, stem, url = job
@@ -403,7 +422,8 @@ def stubs():
         per_folder.setdefault(folder, []).append((name, it))
         want[p] = it['id']
         if it.get('path_cover_small'):
-            real = os.path.exists(p) and not is_stub(p) or os.path.exists(os.path.join(d, it['fs_name']))
+            fp = os.path.join(d, it['fs_name'])
+            real = (os.path.exists(p) and not is_stub(p)) or os.path.isdir(fp) or (os.path.isfile(fp) and not is_stub(fp))
             # games on the Deck get the big cover (sharp in the grid); placeholders the small one (saves space)
             cover_todo.append((folder, os.path.splitext(name)[0],
                                (it.get('path_cover_large') if real else None) or it['path_cover_small']))
@@ -463,8 +483,9 @@ def stubs():
                 if f in known or f.startswith('.') or not os.path.isfile(fp) or is_stub(fp) or \
                         f.lower().endswith(('.txt', '.xml', '.cfg', '.ini', '.sh', '.bin', '.raw', '.img', '.sub')):
                     continue
-                if clean_name(f) != os.path.splitext(f)[0]:
-                    rn[f] = f
+                stem = os.path.splitext(f)[0]
+                if clean_name(stem) != stem:
+                    rn[f] = stem
         for folder, rn in real_names.items():
             if rn:
                 gamelist_names(folder, rn)
@@ -696,6 +717,7 @@ def error(msg):
 
 
 def fetch(args):
+    # exit 3 = "do not start the game" (placeholder not downloaded); anything else means carry on
     path = ds.find_rom(args)
     if not path or not os.path.isfile(path) or not is_stub(path):
         return 0
@@ -704,13 +726,13 @@ def fetch(args):
     if not rid or not os.path.exists(ds.TOKEN) or not ds.online(4):
         error('This game is not on the Deck yet and E-Flix Games cannot be reached right now.\n'
               'Connect to Wi-Fi and try again.')
-        return 1
+        return 3
     rom = ds.api('GET', '/roms/%d' % rid)
     files = [f for f in rom.get('files') or []]
     total = sum(f.get('file_size_bytes') or 0 for f in files)
     if shutil.disk_usage(ROMS).free - total < 5e9:
         error('Not enough space on the SD card for %s (%s).' % (rom.get('name'), gb(total)))
-        return 1
+        return 3
     multi = path.endswith('.m3u') and rom.get('has_multiple_files')
     dest_root = os.path.join(ROMS, folder, '.eflix-discs') if multi else os.path.dirname(path)
     base = base_url()
@@ -764,18 +786,18 @@ def fetch(args):
             except OSError:
                 pass
         log('fetch: %s cancelled' % rom.get('name'))
-        return 1
+        return 3
     except Exception as ex:
         pr.close()
         error('Download of %s failed:\n%s' % (rom.get('name'), str(ex)[:200]))
-        return 1
+        return 3
     if multi:
         discs = sorted(g for g in got if g.lower().endswith(DISC_EXT) and not g.lower().endswith('.iso') or
                        g.lower().endswith('.iso'))
         cues = [g for g in discs if g.lower().endswith(('.cue', '.chd', '.gdi', '.ccd', '.cdi', '.pbp'))] or discs
         if not cues:
             error('%s downloaded but no disc file was found in it.' % rom.get('name'))
-            return 1
+            return 3
         with open(path, 'w') as m:
             m.write(''.join(os.path.relpath(c, os.path.dirname(path)) + '\n' for c in cues))
     else:
@@ -938,14 +960,16 @@ def remove_games(pick):
                     disc = os.path.normpath(os.path.join(os.path.dirname(p), ln.strip())) if ln.strip() else ''
                     if '.eflix-discs' in disc and os.path.isdir(os.path.dirname(disc)):
                         shutil.rmtree(os.path.dirname(disc), ignore_errors=True)
-            if os.path.isdir(p):
+            was_dir = os.path.isdir(p)
+            if was_dir:
                 shutil.rmtree(p)
             elif os.path.exists(p):
                 os.remove(p)
             for k in [k for k in lib if k == p or k.startswith(p + os.sep)]:
                 lib.pop(k, None)
-            if g['rid']:
-                name = os.path.basename(p) if not os.path.isdir(p) else os.path.basename(p)
+            if g['rid'] and was_dir:
+                freed.add(g['rid'])      # game folders (Switch base + updates) can't be a download tile: just gone
+            elif g['rid']:
                 with open(p, 'wb') as f:
                     f.write(MAGIC + b'\nrom=%d\n' % g['rid'] + b'This game is in E-Flix Games (RomM). Start it in '
                             b'ES-DE and the Deck downloads it first.\n')

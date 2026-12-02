@@ -108,6 +108,7 @@ fi
 if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
   install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
+  install -m755 "$K/lib/esde-romm" "$E/esde-romm"              # the launch hook asks it about not-yet-downloaded games
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
@@ -176,7 +177,7 @@ if has tidy; then
     for f in "$HOME"/Desktop/*Cryo*.desktop "$HOME"/.local/share/applications/*Cryo*.desktop; do [ -e "$f" ] && mv "$f" "$H/"; done
     DONE+=("CryoUtilities retired (files in ~/$(basename "$H"); its swap/memory tweaks are left as they are)")
   fi
-  for f in "$HOME"/Desktop/*; do
+  for f in "$HOME"/Desktop/*.desktop; do       # only shortcut icons: your own files and folders stay
     [ -e "$f" ] || continue
     case "$(basename "$f")" in
       Return.desktop|"Return to Gaming Mode.desktop"|"Epic Login.desktop"|RustDesk.desktop|"E-Optimizer.desktop"|"E-Flix Deck Kit.desktop"|EmuDeck.desktop) ;;

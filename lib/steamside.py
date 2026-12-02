@@ -64,6 +64,7 @@ out.favorite = collectionStore.GetCollection('favorite').allApps.some(a => a.app
 return out;''' % (json.dumps(keep), esde, esde, esde))
 res.update({'esde': esde, 'free': free})
 print(json.dumps(res, indent=1))
+os.makedirs(os.path.join(E, 'decksync-data'), exist_ok=True)
 json.dump(res, open(os.path.join(E, 'decksync-data', 'steamside.json'), 'w'))
 
 

@@ -5,9 +5,12 @@
 L="$1"; shift
 E="$HOME/.local/share/eflix"
 run="$(dirname "$L")/.eflix-run-$(basename "$L" .sh)-$$.sh"      # same folder: some launchers look up their own path
-sed '/^# >>> eflix-/,/^# <<< eflix-/d' "$L" > "$run" && chmod +x "$run" || { rm -f "$run"; exec bash "$L" "$@"; }
+if ! { sed '/^# >>> eflix-/,/^# <<< eflix-/d' "$L" > "$run" && chmod +x "$run"; }; then
+  rm -f "$run"; run="${XDG_RUNTIME_DIR:-/tmp}/.eflix-run-$(basename "$L" .sh)-$$.sh"     # SD card read-only/full
+  sed '/^# >>> eflix-/,/^# <<< eflix-/d' "$L" > "$run" && chmod +x "$run" || exit 1     # (running $L would loop back here)
+fi
 trap 'rm -f "$run"' EXIT
-/usr/bin/python3 "$E/esde-romm" fetch "$@" </dev/null || exit 1
+[ -f "$E/esde-romm" ] && { /usr/bin/python3 "$E/esde-romm" fetch "$@" </dev/null; [ $? = 3 ] && exit 1; }
 "$E/decksync" pre "$@" </dev/null >/dev/null 2>&1
 /usr/bin/python3 "$E/padkeys.py" $$ "$(basename "$L" .sh)" </dev/null >/dev/null 2>&1 &
 bash "$run" "$@"; rc=$?

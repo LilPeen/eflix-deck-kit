@@ -27,11 +27,11 @@ You can run it again any time. Every step checks what is already there and only 
 | **E-Optimizer** (on) | Scans every game you have installed and sets Steam's per-game performance profile: frame cap, refresh rate and power limit. About 50 games use settings we tuned by hand; the rest use the best community report for your Deck model (LCD or OLED) from deckverified.games. It never overwrites a per-game profile you made yourself. Then it opens a report with what it set and the recommended in-game graphics settings for each game. Tuned games also get Lossless Scaling frame-gen (if you own it) and GE-Proton where needed; the newest GE-Proton is installed if you have none. Press the **E-Optimizer** desktop button again after installing new games. It closes Steam for a few seconds. |
 | **Epic Games** (on) | Junk-Store (your Epic library inside Steam) plus an **Epic Login** desktop button. Use it once in Desktop Mode, then open ⋯ → Decky → Junk-Store → Epic in Game Mode. |
 | **EmuDeck** | Opens EmuDeck's own installer at the end. Pick Easy Mode. |
-| **ES-DE makeover** | Needs EmuDeck (and ES-DE opened once). Sets the [Canvas](https://github.com/Siddy212/canvas-es-de) theme (Art Book Next and Epic Noir Next are installed too: ES-DE menu → UI Settings → Theme), hides the folders that hold apps instead of games, makes save sync work for games started from ES-DE, and sets **View + Menu** to quit a game back to the ES-DE list (RetroArch and Eden). Adds an **E-Flix Retro Vault** tile (ES-DE) and a **Game Over** tile: it lists your downloaded games with size and when you last played, ticks the ones you haven't touched in 30 days, and removes what you pick (saves stay). In Steam you get an **Emulation** collection and a first-place **Emulation** library tab (TabMaster) with ES-DE art. |
+| **ES-DE makeover** | Needs EmuDeck (and ES-DE opened once). Sets the [Canvas](https://github.com/Siddy212/canvas-es-de) theme (Art Book Next and Epic Noir Next are installed too: ES-DE menu → UI Settings → Theme), hides the folders that hold apps instead of games, makes save sync work for games started from ES-DE, and adds controller shortcuts (below). Adds an **E-Flix Retro Vault** tile (ES-DE) and a **Game Over** tile: it lists your downloaded games with size and when you last played, ticks the ones you haven't touched in 30 days, and removes what you pick (saves stay; a removed game turns back into a download-on-start entry, except Switch games kept in a folder with their updates, which just disappear from the list). In Steam you get an **Emulation** collection and a first-place **Emulation** library tab (TabMaster) with ES-DE art. Inside ES-DE, the **On this Deck** entry lists only the games actually on your Deck, and its tile is built from the covers of what you played last. |
 | **E-Flix Games save sync** | Your emulator saves (RetroArch incl. Dreamcast, Dolphin, PCSX2, PPSSPP, DuckStation, melonDS, Azahar (3DS), Cemu, RPCS3, Eden) sync with your E-Flix Games account when you start and quit a game, and every 15 minutes. That's the same save on your Deck, the TV and in the browser. You need an E-Flix Games account and its address (if you don't know it, this one isn't for you). The kit shows a code, and you approve it on the E-Flix Games site. With the ES-DE makeover too, ES-DE shows every game in E-Flix Games and downloads one the first time you start it (it never copies games on its own). |
 | **2XKO** | Riot's free fighting game, set up the unofficial way described in [LilPeen/2xko-steamdeck](https://github.com/LilPeen/2xko-steamdeck). The kit opens the 2XKO site so you can download the installer, then walks you through the Riot sign-in. Riot doesn't support Linux; play at your own risk. |
 | **RustDesk** | Remote-help app (Desktop Mode). The Deck won't go to sleep while someone is connected. Set a permanent password in RustDesk → Settings → Security if you want that. |
-| **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop icons into `~/eflix-kit-old-<date>`. Nothing is deleted. |
+| **Tidy up** (on) | Retires CryoUtilities (moves its files to a folder in your home folder; its swap and memory tweaks stay as they are) and moves old desktop shortcut icons (`.desktop` files only; your own files and folders stay) into `~/eflix-kit-old-<date>`. Nothing is deleted. |
 
 **Controller shortcuts in any emulator started from ES-DE:** hold **both stick clicks (L3 + R3)** for 1 second to quit back to the list (View + Menu also works, but the game sees it). DS and 3DS: tap **R3** to swap the screens, tap **L3** to change the 3DS screen layout.
 
@@ -57,7 +57,7 @@ You can run it again any time. Every step checks what is already there and only 
 bash ~/.local/share/eflix-kit/uninstall.sh
 ```
 
-This removes the kit's own buttons, timers and save-sync hooks. Decky and its plugins, EmuDeck, RustDesk and your game settings stay; remove those from Decky's settings or the Discover store. Your saves are never deleted.
+This removes the kit's own buttons, timers and save-sync hooks. Remove the **E-Flix Retro Vault** and **Game Over** tiles in Steam yourself (Manage → Remove non-Steam game). Decky and its plugins, EmuDeck, RustDesk and your game settings stay; remove those from Decky's settings or the Discover store. Your saves are never deleted.
 
 ## What it changes, exactly
 
@@ -68,6 +68,6 @@ Everything is plain bash and Python in this repo:
 - `lib/eoptimizer.py`: E-Optimizer (tuned table + community lookup)
 - `lib/decksync.py`: save sync
 
-The kit writes only to your home folder, apart from the official Decky installer and `systemctl` for Decky's own service. Steam's config files are backed up as `*.bak-eflix-<date>` before E-Optimizer writes them.
+The kit writes only to your home folder, apart from the official Decky installer, `systemctl` for Decky's own service and (Tidy up) resizing `/home/swapfile` with sudo. Steam's config files are backed up as `*.bak-eflix-<date>` before E-Optimizer writes them.
 
 Questions? Ask whoever sent you this link.
