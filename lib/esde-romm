@@ -11,7 +11,7 @@ A placeholder is a tiny file with the game's real name that starts with MAGIC. M
 "<name>.m3u"; their discs download to <system>/.eflix-discs/<name>/ and the m3u is rewritten to point at them.
 Only placeholders are ever deleted by this tool; downloaded games stay until you delete them.
 """
-import html, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import html, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 E = os.path.expanduser('~/.local/share/eflix')
 sys.path.insert(0, E)
@@ -397,6 +397,32 @@ def collection():
 
 
 # ---------------- fetch on launch ----------------
+def gamescope_show(pid, name='E-Flix'):
+    """Game Mode only draws windows tagged with the running game's Steam app id. zenity isn't tagged, so it stayed
+    hidden behind ES-DE. Copy the focused app id onto our window (background thread, a few tries)."""
+    def work():
+        try:
+            app = subprocess.run(['xprop', '-display', ':0', '-root', 'GAMESCOPE_FOCUSED_APP'], capture_output=True,
+                                 text=True, timeout=5).stdout.rsplit('=', 1)[-1].strip()
+            if not app.isdigit() or app == '769':      # 769 = Steam's own UI, not a game
+                return
+            for _ in range(20):
+                time.sleep(0.25)
+                w = subprocess.run(['xdotool', 'search', '--pid', str(pid)], capture_output=True, text=True,
+                                   timeout=5).stdout.split() or \
+                    subprocess.run(['xdotool', 'search', '--name', name], capture_output=True, text=True,
+                                   timeout=5).stdout.split()
+                if w:
+                    for x in w:
+                        subprocess.run(['xprop', '-id', x, '-f', 'STEAM_GAME', '32c', '-set', 'STEAM_GAME', app],
+                                       capture_output=True, timeout=5)
+                    return
+        except Exception:
+            pass
+    if os.environ.get('DISPLAY'):
+        threading.Thread(target=work, daemon=True).start()
+
+
 class Progress:
     def __init__(self, title):
         self.p, self.t = None, time.time()
@@ -405,6 +431,7 @@ class Progress:
                                        '--percentage=0', '--auto-close', '--width=520'],
                                       stdin=subprocess.PIPE, text=True,
                                       env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
+            gamescope_show(self.p.pid, 'E-Flix Games')
         except Exception:
             self.p = None
 
@@ -434,7 +461,10 @@ class Progress:
 def error(msg):
     log('fetch: ' + msg)
     try:
-        subprocess.run(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg], timeout=600)
+        p = subprocess.Popen(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg],
+                             env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
+        gamescope_show(p.pid, 'E-Flix Games')
+        p.wait(timeout=600)
     except Exception:
         pass
 
@@ -460,7 +490,7 @@ def fetch(args):
     base = base_url()
     tok = open(ds.TOKEN).read().strip()
     pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)))
-    done, t0, got = 0, time.time(), []
+    done, t0, got, skipped = 0, time.time(), [], 0
     try:
         for f in files:
             rel = os.path.relpath(os.path.join(f['file_path'], f['file_name']), rom['fs_path'])
@@ -469,19 +499,34 @@ def fetch(args):
             dest = os.path.join(dest_root, rel) if multi else os.path.join(dest_root, '.' + os.path.basename(path) + '.part')
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             url = base + '/roms/%d/content/%s?file_ids=%d' % (rid, urllib.parse.quote(f['file_name']), f['id'])
-            req = urllib.request.Request(url, headers=dict(ds.UA, Authorization='Bearer ' + tok))
             part = dest + ('.part' if multi else '')
-            with urllib.request.urlopen(req, timeout=120) as r, open(part, 'wb') as out:
-                while True:
-                    b = r.read(4 << 20)
-                    if not b:
-                        break
-                    out.write(b); done += len(b)
-                    if pr.cancelled():
-                        raise KeyboardInterrupt
-                    el = max(0.5, time.time() - t0)
-                    pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
-                        rom.get('name'), gb(done), gb(total), done / 1e6 / el))
+            size = f.get('file_size_bytes') or 0
+            if multi and os.path.isfile(dest) and size and os.path.getsize(dest) == size:
+                got.append(dest); done += size; continue          # disc already finished on an earlier try
+            have = os.path.getsize(part) if os.path.isfile(part) else 0
+            hdr = dict(ds.UA, Authorization='Bearer ' + tok)
+            if have and (not size or have < size):
+                hdr['Range'] = 'bytes=%d-' % have                 # resume an interrupted download
+            if have and size and have == size:
+                done += have; skipped += have                     # finished earlier, only the rename was missed
+            else:
+                req = urllib.request.Request(url, headers=hdr)
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    resumed = have and r.status == 206
+                    if resumed:
+                        done += have; skipped += have
+                        log('fetch: resuming %s at %s' % (rom.get('name'), gb(have)))
+                    with open(part, 'ab' if resumed else 'wb') as out:
+                        while True:
+                            b = r.read(4 << 20)
+                            if not b:
+                                break
+                            out.write(b); done += len(b)
+                            if pr.cancelled():
+                                raise KeyboardInterrupt
+                            el = max(0.5, time.time() - t0)
+                            pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
+                                rom.get('name'), gb(done), gb(total), (done - skipped) / 1e6 / el))
             if multi:
                 os.replace(part, dest); got.append(dest)
             else:

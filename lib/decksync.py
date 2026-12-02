@@ -277,6 +277,53 @@ def rom_entry(st, path):
 
 
 # ---------------- local save sets ----------------
+DCSER = os.path.join(D, 'dcserial.json')
+
+
+def dc_serial(path):
+    """Flycast (per-game VMUs) names the VMU after the disc's product number (IP.BIN 0x40), e.g. MK-51058.A1.bin."""
+    cache = load(DCSER, {})
+    if path in cache:
+        return cache[path]
+    p = path
+    try:
+        if p.lower().endswith('.m3u'):
+            first = [l.strip() for l in open(p, errors='replace') if l.strip() and not l.startswith('#')]
+            p = os.path.join(os.path.dirname(p), first[0]) if first else p
+        if p.lower().endswith('.gdi'):
+            rows = [l.split() for l in open(p, errors='replace')][1:]
+            t3 = [r for r in rows if len(r) >= 5 and r[0] == '3']
+            p = os.path.join(os.path.dirname(p), t3[0][4].strip('"')) if t3 else p
+        if os.path.getsize(p) < 1 << 20:
+            return None            # placeholder, not downloaded yet
+        ser, tail = None, b''
+        with open(p, 'rb') as fh:
+            while ser is None:
+                b = fh.read(8 << 20)
+                if not b:
+                    break
+                buf = tail + b
+                i = buf.find(b'SEGA SEGAKATANA ')
+                if i >= 0 and len(buf) >= i + 0x4A:
+                    ser = buf[i + 0x40:i + 0x4A].decode('ascii', 'ignore').strip() or None
+                    break
+                tail = buf[i:] if i >= 0 else buf[-64:]
+    except (OSError, IndexError):
+        return None
+    if ser:
+        cache[path] = ser
+        save_json(DCSER, cache)
+    return ser
+
+
+def raw_path(e, info):
+    if e['folder'] == 'dreamcast':
+        ser = dc_serial(e['path'])
+        if ser:
+            return os.path.join(os.path.dirname(info['local']), ser + '.A1.bin')
+    return info['local'].format(stem=e['stem'])
+
+
 def zip_root(folder, info):
     over = load(CONF, {})
     return over.get(folder) or info.get('root')
@@ -286,7 +333,7 @@ def local_files(e):
     """{relative or absolute path: bytes} of this game's current local save."""
     slug, mode, info = P[e['folder']]
     if mode in ('ra', 'raw'):
-        p = (RA_SRM if mode == 'ra' else info['local']).format(stem=e['stem'])
+        p = (RA_SRM.format(stem=e['stem']) if mode == 'ra' else raw_path(e, info))
         return {p: open(p, 'rb').read()} if os.path.isfile(p) else {}
     root = zip_root(e['folder'], info)
     if not root or not os.path.isdir(root):
@@ -362,7 +409,7 @@ def pull(e, s, st):
     cur = local_files(e)
     backup_local(e, cur)
     if mode in ('ra', 'raw'):
-        p = (RA_SRM if mode == 'ra' else info['local']).format(stem=e['stem'])
+        p = (RA_SRM.format(stem=e['stem']) if mode == 'ra' else raw_path(e, info))
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p + '.decksync', 'wb') as f:
             f.write(data)
