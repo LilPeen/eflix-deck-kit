@@ -555,6 +555,15 @@ def fetch(args):
             m.write(''.join(os.path.relpath(c, os.path.dirname(path)) + '\n' for c in cues))
     else:
         os.replace(got[0], path)
+        # trimmed GameCube discs: some games read the (empty) end of the disc and stop with "The disc could not
+        # be read". Pad to a full disc as a sparse file: no extra download, no extra space.
+        if folder.split('/')[0] == 'gc' and path.lower().endswith('.iso') and os.path.getsize(path) < 1459978240:
+            try:
+                with open(path, 'rb') as fh:
+                    if fh.read(0x20)[0x1C:0x20] == b'\xc2\x33\x9f\x3d':      # GameCube disc magic
+                        os.truncate(path, 1459978240)
+            except OSError:
+                pass
     pr.close()
     st = load(STATE, {})
     st.setdefault('downloaded', {})[path] = folder
