@@ -244,6 +244,19 @@ if has esde; then
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
   install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"
   mkdir -p "$E/art/esde"; cp "$K"/art/esde/* "$E/art/esde/"
+  install -m755 "$K/lib/deckart.py" "$E/"
+  # Pillow (from PyPI, checked against its sha256) so the "On this Deck" tile can show your own games' covers
+  if ! PYTHONPATH="$E/pylib" python3 -c 'import PIL' 2>/dev/null; then
+    python3 - "$E/pylib" <<'PYEOF' || say "Pillow not installed: the On this Deck tile stays the stock one"
+import hashlib, json, sys, urllib.request, zipfile, io, sysconfig
+tag = 'cp%d%d' % sys.version_info[:2]
+d = json.load(urllib.request.urlopen('https://pypi.org/pypi/pillow/json', timeout=30))
+u = next(u for u in d['urls'] if '-%s-%s-manylinux' % (tag, tag) in u['filename'] and u['filename'].endswith('x86_64.whl'))
+b = urllib.request.urlopen(u['url'], timeout=120).read()
+assert hashlib.sha256(b).hexdigest() == u['digests']['sha256']
+zipfile.ZipFile(io.BytesIO(b)).extractall(sys.argv[1])
+PYEOF
+  fi
   if ! ls "$HOME"/Applications/ES-DE*.AppImage >/dev/null 2>&1 || [ ! -f "$HOME/ES-DE/custom_systems/es_find_rules.xml" ]; then
     SKIP+=("ES-DE makeover: install EmuDeck and open ES-DE once, then run the kit again")
   else

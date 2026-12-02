@@ -11,7 +11,7 @@ A placeholder is a tiny file with the game's real name that starts with MAGIC. M
 "<name>.m3u"; their discs download to <system>/.eflix-discs/<name>/ and the m3u is rewritten to point at them.
 Only placeholders are ever deleted by this tool; downloaded games stay until you delete them.
 """
-import html, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
+import hashlib, html, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 E = os.path.expanduser('~/.local/share/eflix')
 sys.path.insert(0, E)
@@ -152,7 +152,7 @@ def setup():
                   '    <theme>%s</theme>\n  </system>\n' % (name, full, hide, name, name))
     s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
     write_if_changed(sysf, s)
-    collection_art()
+    collection()                 # list + "On this Deck" tile
     esde_settings_collection()   # "On this Deck" on the carousel (skipped while ES-DE is open)
     print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
 
@@ -224,6 +224,52 @@ def existing_names(d):
         for f in os.listdir(d):
             out.add(f); out.add(os.path.splitext(f)[0])
     return out
+
+
+def clean_name(n):
+    """Readable title from a file name: drops [ids], [v0], (6.7 GB), (U)/[!] dump tags, '0363 - ' numbers, '_'."""
+    n = re.sub(r'\.(nsp|xci|nsz|xcz|zip|7z|iso|cia|3ds)$', '', n, flags=re.I)
+    n = re.sub(r'\[[^\]]*\]', ' ', n)
+    n = re.sub(r'\((?:[\d.]+ ?[GM]B|eShop|nsw2u|U|E|J|UE|JU|USA?|EUR?|JPN?|En(?:,\w+)*|Rev \w+|v[\d.]+)\)', ' ', n, flags=re.I)
+    n = re.sub(r'^\d{3,5} - ', '', n)
+    n = re.sub(r'(?i)(Switch-xci\.com|switchrom\.io|^NSP - )', ' ', n)
+    if '_' in n and ' ' not in n.strip():
+        n = re.sub(r'_(USA|EUR|JPN|PSP|ARTiSAN|[A-Z]{2,}-\w+)\b', ' ', n).replace('_', ' ')
+        n = re.sub(r'\b(USA|PSP|ARTiSAN)\b|-\w+$', ' ', n)
+    return re.sub(r'\s+', ' ', n).strip(' -') or n
+
+
+def gamelist_names(folder, names):
+    """Give real games a proper <name>: {rel path: title}. Adds missing entries; replaces a name only when it is
+    still the raw file name (never one ES-DE's scraper or you set)."""
+    gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
+    os.makedirs(gd, exist_ok=True)
+    gp = os.path.join(gd, 'gamelist.xml')
+    s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
+        '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
+    s0 = s
+    add = []
+    for rel, title in names.items():
+        title = clean_name(title)
+        pe = html.escape(rel, quote=False)
+        m = re.search(r'<path>\./%s</path>(.*?)</game>' % re.escape(pe), s, re.S)
+        if not m:
+            add.append('\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n\t</game>\n' % (pe, html.escape(title, quote=False)))
+            continue
+        n = re.search(r'<name>([^<]*)</name>', m.group(1))
+        raw = os.path.splitext(os.path.basename(rel))[0]
+        cur = html.unescape(n.group(1)) if n else None
+        if cur in (None, raw, os.path.basename(rel)) and cur != title:
+            body = (m.group(1).replace(n.group(0), '<name>%s</name>' % html.escape(title, quote=False), 1) if n else
+                    '\n\t\t<name>%s</name>' % html.escape(title, quote=False) + m.group(1))
+            s = s[:m.start(1)] + body + s[m.end(1):]
+    if add:
+        if '</gameList>' not in s:
+            s += '<gameList>\n</gameList>\n'
+        s = s.replace('</gameList>', ''.join(add) + '</gameList>', 1)
+    if s != s0:
+        open(gp + '.tmp', 'w', encoding='utf-8').write(s); os.replace(gp + '.tmp', gp)
+    return s != s0
 
 
 def gamelist_add(folder, entries):
@@ -335,6 +381,7 @@ def stubs():
         if it.get('path_cover_small'):
             cover_todo.append((folder, os.path.splitext(name)[0], it['path_cover_small']))
     made = removed = 0
+    real_names = {}
     for folder, items in per_folder.items():
         d = os.path.join(ROMS, folder)
         have = existing_names(d)
@@ -343,6 +390,15 @@ def stubs():
             p = os.path.join(d, name)
             real_there = (name in have or os.path.splitext(name)[0] in have or it['fs_name'] in have) and not \
                 (os.path.exists(p) and is_stub(p))
+            if real_there:
+                for cand in {name, it['fs_name']}:
+                    cp = os.path.join(d, cand)
+                    if os.path.isdir(cp) and folder == 'switch':      # game folder: its base game file(s)
+                        for g in os.listdir(cp):
+                            if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(cp, g)):
+                                real_names.setdefault(folder, {})[cand + '/' + g] = it.get('name') or cand
+                    elif os.path.isfile(cp) and not is_stub(cp):
+                        real_names.setdefault(folder, {})[cand] = it.get('name') or cand
             if real_there or os.path.exists(p):
                 if not real_there:
                     new.append((name, it))   # placeholder exists: still make sure it is in the gamelist
@@ -366,6 +422,23 @@ def stubs():
                 os.remove(p); removed += 1
     downloaded = st.get('downloaded', {})
     if not esde_running():
+        # games on the Deck that RomM does not know (or copied in by hand): tidy the file name
+        for folder in SYSTEMS.values():
+            d = os.path.join(ROMS, folder)
+            if not os.path.isdir(d):
+                continue
+            rn = real_names.setdefault(folder, {})
+            known = set(k.split('/')[0] for k in rn)
+            for f in os.listdir(d):
+                fp = os.path.join(d, f)
+                if f in known or f.startswith('.') or not os.path.isfile(fp) or is_stub(fp) or \
+                        f.lower().endswith(('.txt', '.xml', '.cfg', '.ini', '.sh', '.bin', '.raw', '.img', '.sub')):
+                    continue
+                if clean_name(f) != os.path.splitext(f)[0]:
+                    rn[f] = f
+        for folder, rn in real_names.items():
+            if rn:
+                gamelist_names(folder, rn)
         by = {}
         for p, folder in list(downloaded.items()):
             by.setdefault(folder, []).append(os.path.relpath(p, os.path.join(ROMS, folder)))
@@ -415,21 +488,78 @@ def esde_settings_collection():
         os.replace(sp + '.tmp', sp)
 
 
-def collection_art():
+def _media_dir():
+    try:
+        m = re.search(r'name="MediaDirectory" value="([^"]+)"', open(os.path.join(ESDE, 'settings', 'es_settings.xml')).read())
+        if m:
+            return os.path.expanduser(m.group(1))
+    except OSError:
+        pass
+    return os.path.join(ESDE, 'downloaded_media')
+
+
+def deck_tile(paths):
+    """Build the 'On this Deck' tile from the covers of the games on the Deck, most recently played first.
+    Needs Pillow in eflix/pylib (the kit installs it); returns the tile path or None."""
+    pylib = os.path.join(E, 'pylib')
+    fonts = os.path.join(ESDE, 'themes', 'canvas-es-de', '_inc', 'fonts')
+    if not os.path.isdir(os.path.join(pylib, 'PIL')) or not os.path.isdir(fonts):
+        return None
+    media, played = _media_dir(), _played()
+    picks = []
+    for p in sorted(paths, key=lambda p: -max(played.get(p, (0, 0))[0], os.path.getmtime(p) if os.path.exists(p) else 0)):
+        folder = next((f for f in sorted(set(SYSTEMS.values()), key=len, reverse=True)
+                       if p.startswith(os.path.join(ROMS, f) + os.sep)), None)
+        if not folder:
+            continue
+        rel = os.path.splitext(os.path.relpath(p, os.path.join(ROMS, folder)))[0]
+        for c in (rel, rel.split(os.sep)[0]):
+            hit = next((os.path.join(media, folder.split('/')[0], 'covers', c + e) for e in ('.png', '.jpg')
+                        if os.path.exists(os.path.join(media, folder.split('/')[0], 'covers', c + e))), None)
+            if hit:
+                if hit not in picks:
+                    picks.append(hit)
+                break
+        if len(picks) >= 12:
+            break
+    if len(picks) < 4:
+        return None
+    out = os.path.join(E, 'art', 'esde', 'on-this-deck-auto.webp')
+    sig = hashlib.md5('\n'.join(picks).encode()).hexdigest()
+    st = load(STATE, {})
+    if st.get('deck_tile') == sig and os.path.exists(out):
+        return out
+    r = subprocess.run(['/usr/bin/python3', os.path.join(E, 'deckart.py'), out, fonts] + picks,
+                       env=dict(os.environ, PYTHONPATH=pylib), capture_output=True, timeout=120)
+    if r.returncode != 0 or not os.path.exists(out):
+        log('deck tile: %s' % r.stderr.decode(errors='replace')[-200:])
+        return None
+    st = load(STATE, {})
+    st['deck_tile'] = sig
+    ds.save_json(STATE, st)
+    return out
+
+
+def collection_art(paths=None):
     """Our 'On this Deck' tile in every Canvas carousel style (the theme looks the art up by collection name)."""
-    src = os.path.join(E, 'art', 'esde', 'on-this-deck.webp')
+    src = (deck_tile(paths) if paths else None) or os.path.join(E, 'art', 'esde', 'on-this-deck.webp')
     td = os.path.join(ESDE, 'themes', 'canvas-es-de', '_inc')
     if not os.path.exists(src) or not os.path.isdir(td):
         return
+    want = open(src, 'rb').read()
     for dp, _, fs in os.walk(td):
         if 'auto-favorites.webp' in fs:
             for n in {COLL, COLL.lower()}:
                 dst = os.path.join(dp, n + '.webp')
-                if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
-                    shutil.copy2(src, dst)
+                try:
+                    if open(dst, 'rb').read() == want:
+                        continue
+                except OSError:
+                    pass
+                shutil.copy2(src, dst)
 
 
-def collection():
+def collection(art=True):
     """ES-DE custom collection 'On this Deck' (own carousel entry) = every real (downloaded) game."""
     out = []
     for folder in sorted(set(SYSTEMS.values())):
@@ -456,6 +586,11 @@ def collection():
     if os.path.exists(os.path.join(cd, 'custom-Downloaded Games.cfg')):    # briefly used 2026-12-02
         os.replace(os.path.join(cd, 'custom-Downloaded Games.cfg'), os.path.join(ds.D, 'custom-Downloaded Games.cfg.old'))
     esde_settings_collection()
+    if art:
+        try:
+            collection_art(out)
+        except Exception as ex:
+            log('deck tile: %s' % str(ex)[:200])
 
 
 # ---------------- fetch on launch ----------------
@@ -636,7 +771,7 @@ def fetch(args):
     ds.save_json(ds.STATE, s2)
     log('fetch: downloaded %s (%s, %.0f MB/s)' % (rom.get('name'), gb(total), total / 1e6 / max(1, time.time() - t0)))
     try:
-        collection()      # shows up under On this Deck the next time ES-DE starts
+        collection(art=False)      # shows up under On this Deck the next time ES-DE starts
     except Exception:
         pass
     return 0
