@@ -109,6 +109,20 @@ P = {
     'psp': ('psp', 'zip', {'emu': 'ppsspp', 'root': os.path.join(HOME, '.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP'),
                            'subtrees': ['SAVEDATA'], 'title': 'mtime'}),
 }
+def _azahar_sdmc():
+    # Azahar (3DS) keeps game saves on its virtual SD card; EmuDeck moves it to Emulation/storage
+    for ini in ('.config/azahar-emu/qt-config.ini', '.config/citra-emu/qt-config.ini', '.config/lime3ds-emu/qt-config.ini'):
+        try:
+            for line in open(os.path.join(HOME, ini)):
+                if line.startswith('sdmc_directory='):
+                    return line.split('=', 1)[1].strip().rstrip('/')
+        except OSError:
+            pass
+    return os.path.join(EMU, 'storage/azahar/sdmc')
+
+
+# 3DS: per game = its title save folder + its extdata folder (2026-12-02)
+P['n3ds'] = ('3ds', 'zip', {'emu': 'azahar', 'root': _azahar_sdmc(), 'subtrees': ['Nintendo 3DS'], 'title': 'mtime'})
 DOLPHIN = os.path.join(HOME, '.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu')
 P['wii'] = ('wii', 'zip', {'emu': 'dolphin', 'root': DOLPHIN, 'subtrees': ['Wii/title'], 'title': 'mtime'})
 P['gc'] = ('ngc', 'card', {'card': 'gc'})
@@ -321,7 +335,16 @@ def raw_path(e, info):
         ser = dc_serial(e['path'])
         if ser:
             return os.path.join(os.path.dirname(info['local']), ser + '.A1.bin')
-    return info['local'].format(stem=e['stem'])
+    stem = e['stem']
+    if e['folder'] == 'nds' and e['path'].lower().endswith('.zip'):
+        # melonDS names the save after the .nds inside the zip ("0121 - Castlevania ... .sav")
+        try:
+            inner = [n for n in zipfile.ZipFile(e['path']).namelist() if n.lower().endswith('.nds')]
+            if inner:
+                stem = os.path.splitext(os.path.basename(inner[0]))[0]
+        except (OSError, zipfile.BadZipFile):
+            pass
+    return info['local'].format(stem=stem)
 
 
 def zip_root(folder, info):
@@ -370,6 +393,10 @@ def learn_titles(e, files_rel):
             dirs.add('/'.join(parts[:4]))          # usr/save/<high>/<low>
         elif rel.startswith('Wii/title/') and len(parts) >= 5:
             dirs.add('/'.join(parts[:4]))          # Wii/title/<type>/<game id>
+        elif rel.startswith('Nintendo 3DS/') and len(parts) >= 8 and parts[3:5] == ['title', '00040000'] and parts[6] == 'data':
+            dirs.add('/'.join(parts[:7]))          # Nintendo 3DS/<id0>/<id1>/title/00040000/<low>/data (not the game itself)
+        elif rel.startswith('Nintendo 3DS/') and len(parts) >= 7 and parts[3:5] == ['extdata', '00000000']:
+            dirs.add('/'.join(parts[:6]))          # Nintendo 3DS/<id0>/<id1>/extdata/00000000/<id>
         elif '/savedata/' in rel or rel.startswith('SAVEDATA/'):
             i = parts.index('savedata') if 'savedata' in parts else parts.index('SAVEDATA')
             if len(parts) > i + 1:
