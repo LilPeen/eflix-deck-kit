@@ -25,7 +25,7 @@ def art(appid, files):
 apps = run('return collectionStore.allAppsCollection.allApps.filter(a=>a.app_type==1073741824)'
            '.map(a=>[a.appid,a.display_name]);')
 by = {n: i for i, n in apps}
-esde = next((i for i, n in apps if re.search(r'ES-DE|EmulationStation', n, re.I)), None)
+esde = next((i for i, n in apps if re.search(r'ES-DE|EmulationStation|Retro Vault', n, re.I)), None)
 if not esde:
     import glob
     sh = (glob.glob(os.path.expanduser('~/*/Emulation/tools/launchers/es-de/es-de.sh')) +
@@ -35,12 +35,12 @@ if not esde:
     exe = sh[0] if sh else os.path.expanduser('~/Applications/ES-DE.AppImage')
     if not os.path.exists(exe):
         sys.exit('ES-DE not installed (run EmuDeck first)')
-    esde = run('const id = await SteamClient.Apps.AddShortcut("Emulation (ES-DE)", "%s", "%s", ""); '
-               'SteamClient.Apps.SetShortcutName(id, "Emulation (ES-DE)"); return id;' % (exe, os.path.dirname(exe)))
-free = by.get('Free Up Space')
+    esde = run('const id = await SteamClient.Apps.AddShortcut("E-Flix Retro Vault", "%s", "%s", ""); '
+               'SteamClient.Apps.SetShortcutName(id, "E-Flix Retro Vault"); return id;' % (exe, os.path.dirname(exe)))
+free = by.get('Game Over') or by.get('Free Up Space')
 if not free:
-    free = run('const id = await SteamClient.Apps.AddShortcut("Free Up Space", "%s", "%s", ""); '
-               'SteamClient.Apps.SetShortcutName(id, "Free Up Space"); '
+    free = run('const id = await SteamClient.Apps.AddShortcut("Game Over", "%s", "%s", ""); '
+               'SteamClient.Apps.SetShortcutName(id, "Game Over"); '
                'SteamClient.Apps.SetShortcutExe(id, "\\"%s\\""); SteamClient.Apps.SetShortcutStartDir(id, "\\"%s\\""); '
                'return id;' % (E + 'esde-free.sh', E, E + 'esde-free.sh', E))
 art(esde, {0: 'p.png', 3: 'w.png', 1: 'hero.jpg', 2: 'logo.png', 4: 'icon_out.png'})
