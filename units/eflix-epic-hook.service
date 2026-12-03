@@ -1,0 +1,6 @@
+[Unit]
+Description=E-Flix: hook Epic cloud saves into Junk-Store
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=%h/.local/share/eflix/epic-saves.sh hook

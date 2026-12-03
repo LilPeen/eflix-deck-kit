@@ -1,0 +1,16 @@
+01004D300C5AE000|60 FPS|0|theboy181
+01004D300C5AE000|Disable Dynamic Resolution|0|theboy181
+0100152000022000|Disable Dynamic Resolution (v3.0.1)|0|theboy181
+0100152000022000|Level of Detail Enhanced (v3.0.1)|0|theboy181
+0100BDE00862A000|60 FPS map screen|1|theboy181
+010093801237C000|60 FPS (v2.1.0)|0|theboy181
+010015100B514000|Stabilize FPS|1|theboy181
+0100DCA0064A6000|60 FPS|0|yuzu wiki
+0100DCA0064A6000|Disable Dynamic Resolution|0|yuzu wiki
+0100BDE00862A000|Disable Dynamic Resolution|0|yuzu wiki
+0100A3900C3E2000|60 FPS|0|theboy181 (yuzu wiki)
+0100000000010000|Disable Dynamic Resolution|0|yuzu wiki
+01006A800016E000|Boot Straight to Menu|1|yuzu wiki
+01006BB00C6F0000|Stable 60 FPS|1|theboy181
+01006BB00C6F0000|Blur Removal|1|yuzu wiki
+0100FF500E34A000|60 FPS|0|yuzu wiki

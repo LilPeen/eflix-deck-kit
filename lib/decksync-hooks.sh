@@ -17,3 +17,6 @@ exec "$HOME/.local/share/eflix/launch-hook" "$0" "$@"
   else { echo '#!/bin/bash'; echo "$block"; cat "$p"; } > "$tmp"; fi
   cat "$tmp" > "$p"; rm -f "$tmp"; chmod +x "$p"; echo "hooked $(basename "$p")"
 done
+# Junk-Store Epic launcher: Epic cloud saves (only when that kit option is installed)
+[ -x "$HOME/.local/share/eflix/epic-saves.sh" ] && "$HOME/.local/share/eflix/epic-saves.sh" hook
+exit 0

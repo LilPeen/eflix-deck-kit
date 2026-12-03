@@ -1,0 +1,6 @@
+[Unit]
+Description=E-Flix: re-add Epic cloud saves when Junk-Store updates its launcher
+[Path]
+PathChanged=%h/homebrew/plugins/Junk-Store/scripts/Extensions/Epic/epic-launcher.sh
+[Install]
+WantedBy=default.target

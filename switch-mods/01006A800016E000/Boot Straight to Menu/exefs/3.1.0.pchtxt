@@ -1,0 +1,18 @@
+@nsobid-6B2495AD8A742A5C44C95438DDC2A2F6DE6F9C37
+
+// nsobid found in main @ offset 0x40
+
+# Super Smash Bros ultimate - ASM v3.1.0
+
+@flag print_values
+@flag offset_shift 0x100
+
+// Boots straight to Menu
+
+@theboy181
+
+
+@enabled 
+001459B4 1F2003D5
+
+//Ported by @Boi-leth

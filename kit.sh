@@ -99,6 +99,12 @@ Categories=Game;
 D
   install -m755 "$HOME/.local/share/applications/eflix-epic-login.desktop" "$HOME/Desktop/Epic Login.desktop"
   DONE+=("Epic Login button (use it once, then open Junk-Store > Epic in Game Mode)")
+  # Epic cloud saves: newer save wins before and after each Junk-Store game (the one replaced is kept)
+  install -m755 "$K/lib/epic-saves.sh" "$E/epic-saves.sh"
+  cp "$K/units/eflix-epic-hook.path" "$K/units/eflix-epic-hook.service" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now eflix-epic-hook.path >/dev/null 2>&1
+  "$E/epic-saves.sh" hook
+  DONE+=("Epic cloud saves for Junk-Store games (same saves as the Epic launcher on your PC)")
 fi
 
 # ---------- RustDesk ----------
@@ -119,7 +125,8 @@ if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
   install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"              # the launch hook asks it about not-yet-downloaded games
-  install -m755 "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$E/"
+  install -m755 "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$K/lib/switchmods.py" "$E/"
+  [ -f "$HOME/.config/eden/qt-config.ini" ] && python3 "$E/switchmods.py" && DONE+=("Switch mod pack for Eden (Properties > Add-Ons per game)")
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
