@@ -47,6 +47,10 @@ done
 for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
 for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
 units=0
+PD="$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d"   # Game Mode: KDE portal headless instead of crashing
+if ! cmp -s "$N/units/dropins/portal-kde-eflix-gamemode.conf" "$PD/eflix-gamemode.conf"; then
+  mkdir -p "$PD" && cp "$N/units/dropins/portal-kde-eflix-gamemode.conf" "$PD/eflix-gamemode.conf" && units=1
+fi
 for f in "$N"/units/*; do [ -e "$U/$(basename "$f")" ] && ! cmp -s "$f" "$U/$(basename "$f")" && cp "$f" "$U/" && units=1; done
 [ $units = 1 ] || [ "${newunits:-0}" = 1 ] && systemctl --user daemon-reload
 [ "${newunits:-0}" = 1 ] && [ -e "$U/esde-romm-mydeck.timer" ] && systemctl --user enable --now esde-romm-mydeck.timer >/dev/null 2>&1

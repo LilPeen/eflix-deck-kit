@@ -195,6 +195,17 @@ def theme():
     for name, url in THEMES.items():
         if not os.path.isdir(os.path.join(td, name)):
             subprocess.run(['git', 'clone', '-q', '--depth', '1', url, os.path.join(td, name)])
+    # Canvas looks for an animated GIF per colour scheme (meant to be added by hand) and logs an error without one;
+    # a transparent 1x1 GIF keeps the normal wallpaper and silences it. Your own GIFs are never replaced.
+    ad = os.path.join(td, 'canvas-es-de', 'wallpapers', 'animated')
+    cf = os.path.join(td, 'canvas-es-de', 'colors.xml')
+    if os.path.isdir(ad) and os.path.isfile(cf):
+        import base64
+        gif = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')
+        for n in set(re.findall(r'wallpapers/animated/([\w-]+)<', open(cf).read())):
+            p = os.path.join(ad, n + '.gif')
+            if not os.path.exists(p):
+                open(p, 'wb').write(gif)
     sf = os.path.join(ESDE, 'settings', 'es_settings.xml')
     if not os.path.exists(sf):
         print('ES-DE has not been started yet; start it once, then run: esde-romm theme'); return

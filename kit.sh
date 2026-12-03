@@ -60,6 +60,8 @@ fi
 # ---------- kit self-update (everyone) ----------
 install -m755 "$K/lib/kit-update.sh" "$E/kit-update.sh"
 cp "$K/units/eflix-kit-update.service" "$K/units/eflix-kit-update.timer" "$HOME/.config/systemd/user/"
+PD="$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d"   # Game Mode: KDE portal headless instead of crashing
+mkdir -p "$PD" && cp "$K/units/dropins/portal-kde-eflix-gamemode.conf" "$PD/eflix-gamemode.conf"
 systemctl --user daemon-reload; systemctl --user enable --now eflix-kit-update.timer >/dev/null 2>&1
 
 # ---------- Decky + plugins ----------

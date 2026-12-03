@@ -4,6 +4,7 @@
 E="$HOME/.local/share/eflix"
 systemctl --user disable --now esde-romm-mydeck.timer eflix-kit-update.timer decksync.timer decksync-rehook.path esde-romm.timer esde-romm-setup.path eflix-rustdesk-awake.service eflix-epic-hook.path 2>/dev/null
 rm -f "$HOME"/.config/systemd/user/{esde-romm-mydeck.service,esde-romm-mydeck.timer,eflix-kit-update.service,eflix-kit-update.timer,decksync.service,decksync.timer,decksync-rehook.path,decksync-rehook.service,esde-romm.service,esde-romm.timer,esde-romm-setup.path,esde-romm-setup.service,eflix-rustdesk-awake.service,eflix-epic-hook.path,eflix-epic-hook.service}
+rm -f "$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d/eflix-gamemode.conf"
 systemctl --user daemon-reload
 L=$(grep -oP '^emulationPath="?\K[^"]*' "$HOME/.config/EmuDeck/settings.sh" 2>/dev/null | head -1)/tools/launchers
 for p in "$L"/*.sh; do [ -f "$p" ] && sed -i '/^# >>> eflix-/,/^# <<< eflix-/d' "$p"; done   # launch hooks (all versions)
