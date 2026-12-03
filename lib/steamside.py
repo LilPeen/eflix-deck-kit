@@ -22,10 +22,23 @@ def art(appid, files):
         run('await SteamClient.Apps.SetCustomArtworkForApp(%d, "%s", "%s", %d); return 1;' % (appid, b64(f), ext, t))
 
 
+def intro(appid):
+    """E-FLIX intro video before ES-DE, via the shortcut's launch options. Never replaces options someone set."""
+    if not appid or not os.path.exists(E + 'esde-intro.sh'):
+        return
+    want = E + 'esde-intro.sh %command%'
+    cur = run('return await new Promise(r=>{const h=SteamClient.Apps.RegisterForAppDetails(%d,x=>{h.unregister();'
+              'r(x.strLaunchOptions||"")})});' % appid)
+    if cur == '':
+        run('SteamClient.Apps.SetAppLaunchOptions(%d, %s); return 1;' % (appid, json.dumps(want)))
+
+
 apps = run('return collectionStore.allAppsCollection.allApps.filter(a=>a.app_type==1073741824)'
            '.map(a=>[a.appid,a.display_name]);')
 by = {n: i for i, n in apps}
 esde = next((i for i, n in apps if re.search(r'ES-DE|EmulationStation|Retro Vault', n, re.I)), None)
+if '--intro' in sys.argv:
+    intro(esde); sys.exit(0)
 if not esde:
     import glob
     sh = (glob.glob(os.path.expanduser('~/*/Emulation/tools/launchers/es-de/es-de.sh')) +
@@ -44,6 +57,7 @@ if not free:
                'SteamClient.Apps.SetShortcutExe(id, "\\"%s\\""); SteamClient.Apps.SetShortcutStartDir(id, "\\"%s\\""); '
                'return id;' % (E + 'esde-free.sh', E, E + 'esde-free.sh', E))
 art(esde, {0: 'p.png', 3: 'w.png', 1: 'hero.jpg', 2: 'logo.png', 4: 'icon_out.png'})
+intro(esde)
 art(free, {0: 'free_p.png', 3: 'free_w.png', 1: 'free_hero.jpg', 2: 'free_logo.png', 4: 'free_icon.png'})
 keep = [esde, free] + [by[n] for n in ('E-Flix Games',) if n in by]
 res = run('''

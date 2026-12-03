@@ -1,0 +1,11 @@
+{
+  "name": "E-Flix Mods",
+  "author": "E-Flix",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["emulation", "mods"],
+    "description": "Turn the E-Flix Switch game mods on or off, one switch per mod.",
+    "image": ""
+  }
+}

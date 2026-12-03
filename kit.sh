@@ -126,7 +126,15 @@ if has romm; then
   install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"              # the launch hook asks it about not-yet-downloaded games
   install -m755 "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$K/lib/switchmods.py" "$E/"
-  [ -f "$HOME/.config/eden/qt-config.ini" ] && python3 "$E/switchmods.py" && DONE+=("Switch mod pack for Eden (Properties > Add-Ons per game)")
+  if [ -f "$HOME/.config/eden/qt-config.ini" ] && python3 "$E/switchmods.py"; then
+    if [ -d "$HOME/homebrew/plugins" ]; then          # on/off switches in Game Mode: ... button > E-Flix Mods
+      sudo rm -rf "$HOME/homebrew/plugins/eflix-mods" && sudo cp -r "$K/plugins/eflix-mods" "$HOME/homebrew/plugins/" \
+        && sudo chown -R root:root "$HOME/homebrew/plugins/eflix-mods" && sudo systemctl restart plugin_loader
+      DONE+=("Switch mod pack for Eden: turn mods on/off in Game Mode with the ... button > E-Flix Mods")
+    else
+      DONE+=("Switch mod pack for Eden (Properties > Add-Ons per game)")
+    fi
+  fi
   mkdir -p "$HOME/.config/eflix"
   C="$HOME/.config/eflix/decksync.conf"
   [ -f "$C" ] || cp "$K/lib/decksync.conf" "$C"
@@ -261,7 +269,7 @@ if has esde; then
   install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
-  install -m755 "$K/lib/esde-free.sh" "$E/esde-free.sh"
+  install -m755 "$K/lib/esde-free.sh" "$K/lib/esde-intro.sh" "$E/"
   mkdir -p "$E/art/esde"; cp "$K"/art/esde/* "$E/art/esde/"
   install -m755 "$K/lib/deckart.py" "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$E/"
   cat > "$HOME/.local/share/applications/eflix-retroachievements.desktop" <<D

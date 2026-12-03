@@ -31,6 +31,7 @@ changed=()
 put "$N/lib/decksync.py" "$E/decksync" 755
 put "$N/lib/esde-romm" "$E/esde-romm" 755
 # pieces added in later versions: installed next to the feature they belong to
+[ -e "$E/steamside.py" ] && { [ -e "$E/esde-intro.sh" ] || : > "$E/esde-intro.sh"; }
 [ -e "$E/launch-hook" ] && for f in perfpreset.py ra-login.py switchmods.py; do [ -e "$E/$f" ] || : > "$E/$f"; done
 [ -e "$E/epic-login.sh" ] && { [ -e "$E/epic-saves.sh" ] || : > "$E/epic-saves.sh"; }
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
@@ -39,7 +40,7 @@ fi
 if [ -e "$U/esde-romm.timer" ] && [ ! -e "$U/esde-romm-mydeck.timer" ]; then
   cp "$N/units/esde-romm-mydeck.service" "$N/units/esde-romm-mydeck.timer" "$U/" && newunits=1
 fi
-for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
+for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
          eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
   put "$N/lib/$f" "$E/$f" 755
 done
@@ -59,4 +60,5 @@ rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old
 [ -x "$E/esde-romm" ] && [ -d "$HOME/ES-DE" ] && python3 "$E/esde-romm" setup >/dev/null 2>&1
 [ -x "$E/epic-saves.sh" ] && "$E/epic-saves.sh" hook >/dev/null 2>&1
 [ -s "$E/switchmods.py" ] && python3 "$E/switchmods.py" >/dev/null 2>&1
+[ -s "$E/esde-intro.sh" ] && [ -f "$E/steamside.py" ] && python3 "$E/steamside.py" --intro >/dev/null 2>&1
 log "updated to ${sha:0:7}${changed:+: ${changed[*]}}"

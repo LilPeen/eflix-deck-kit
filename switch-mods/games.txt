@@ -1,0 +1,12 @@
+# title id|game name (for the E-Flix Mods menu)
+01004D300C5AE000|Kirby and the Forgotten Land
+0100152000022000|Mario Kart 8 Deluxe
+0100BDE00862A000|Mario Tennis Aces
+010093801237C000|Metroid Dread
+010015100B514000|Super Mario Bros. Wonder
+0100DCA0064A6000|Luigi's Mansion 3
+0100A3900C3E2000|Paper Mario: The Origami King
+0100000000010000|Super Mario Odyssey
+01006A800016E000|Super Smash Bros. Ultimate
+01006BB00C6F0000|The Legend of Zelda: Link's Awakening
+0100FF500E34A000|Xenoblade Chronicles: Definitive Edition
