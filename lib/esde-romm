@@ -1248,7 +1248,7 @@ if __name__ == '__main__':
         except SystemExit:
             raise
         except Exception as ex:   # never leave the person stuck: if fetch itself breaks, try to launch anyway
-            log('fetch: error %s' % str(ex)[:200])
+            log('fetch: error %s (%s)' % (str(ex)[:200], ', '.join(os.path.basename(a) for a in sys.argv[2:] if os.path.isfile(a))[:200]))
             # ...unless the game is still a placeholder: an emulator can't start that
             if any(os.path.isfile(a) and is_stub(a) for a in sys.argv[2:]):
                 try:
