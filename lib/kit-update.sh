@@ -34,6 +34,7 @@ put "$N/lib/esde-romm" "$E/esde-romm" 755
 [ -e "$E/steamside.py" ] && { [ -e "$E/esde-intro.sh" ] || : > "$E/esde-intro.sh"; }
 [ -e "$E/launch-hook" ] && for f in perfpreset.py ra-login.py switchmods.py; do [ -e "$E/$f" ] || : > "$E/$f"; done
 [ -e "$E/epic-login.sh" ] && { [ -e "$E/epic-saves.sh" ] || : > "$E/epic-saves.sh"; }
+[ -e "$E/pair.sh" ] && { [ -e "$E/gamestile.py" ] || : > "$E/gamestile.py"; [ -e "$E/steamjs.py" ] || : > "$E/steamjs.py"; }
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
   cp "$N/units/eflix-epic-hook.path" "$N/units/eflix-epic-hook.service" "$U/" && newunits=1 && epicunits=1
 fi
@@ -45,6 +46,7 @@ for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-lo
   put "$N/lib/$f" "$E/$f" 755
 done
 for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
+put "$N/lib/gamestile.py" "$E/gamestile.py" 755
 for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
 units=0
 PD="$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d"   # Game Mode: KDE portal headless instead of crashing
@@ -65,4 +67,5 @@ rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old
 [ -x "$E/epic-saves.sh" ] && "$E/epic-saves.sh" hook >/dev/null 2>&1
 [ -s "$E/switchmods.py" ] && python3 "$E/switchmods.py" >/dev/null 2>&1
 [ -s "$E/esde-intro.sh" ] && [ -f "$E/steamside.py" ] && python3 "$E/steamside.py" --intro >/dev/null 2>&1
+[ -s "$E/gamestile.py" ] && python3 "$E/gamestile.py" --fix >/dev/null 2>&1   # E-Flix Games tile: standard Chrome flags
 log "updated to ${sha:0:7}${changed:+: ${changed[*]}}"

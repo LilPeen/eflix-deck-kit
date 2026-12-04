@@ -41,6 +41,6 @@ run('for (const a of collectionStore.allAppsCollection.allApps.filter(a=>a.app_t
     ' if (lo === %s) SteamClient.Apps.SetAppLaunchOptions(a.appid, ""); } return 1;' % json.dumps(want))
 PY
 rm -f "$HOME/Desktop/RetroAchievements.desktop" "$E"/decksync-data/perf-*.json
-rm -f "$E"/{perfpreset.py,ra-login.py,kit-update.sh,launch-hook,padkeys.py,deckart.py,esde-romm,steamjs.py,steamside.py,esde-free.sh,esde-intro.sh,decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,epic-saves.sh,switchmods.py,rustdesk-awake.sh}
+rm -f "$E"/{perfpreset.py,ra-login.py,kit-update.sh,launch-hook,padkeys.py,deckart.py,esde-romm,steamjs.py,steamside.py,esde-free.sh,esde-intro.sh,decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,epic-saves.sh,switchmods.py,rustdesk-awake.sh,gamestile.py}
 echo "In Steam, remove the 'E-Flix Retro Vault' and 'Game Over' tiles yourself (Manage > Remove non-Steam game)."
 echo "E-Flix Deck Kit pieces removed. Save-sync data (incl. local save history) stays in $E/decksync-data."

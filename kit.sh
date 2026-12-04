@@ -44,7 +44,7 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   TRUE epic    "Epic Games Store in your library (Junk-Store) + an 'Epic Login' button" \
   FALSE emudeck "EmuDeck: retro and console emulators (opens its own installer at the end)" \
   FALSE esde   "ES-DE makeover (needs EmuDeck): Canvas theme, every E-Flix Games game ready to download, L3+R3 quits to the list, 'Game Over' cleanup tile, Emulation tab in Steam" \
-  FALSE romm   "E-Flix Games save sync: emulator saves follow you between Deck, TV and browser (E-Flix Games account needed)" \
+  FALSE romm   "E-Flix Games: a full-screen E-Flix Games tile in Steam, and save sync so emulator saves follow you between Deck, TV and browser (account needed)" \
   FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
   TRUE tidy    "Tidy up: retire CryoUtilities, move old desktop icons into a folder") || exit 0
@@ -189,6 +189,14 @@ Type=Application
 Categories=Game;
 D
   cp "$ICON" "$E/eflix-192.png"
+  # E-Flix Games tile in Steam: the site full screen in Chrome (own Game Mode profile, logins kept without the wallet)
+  flatpak info com.google.Chrome >/dev/null 2>&1 || flatpak install -y --user --noninteractive flathub com.google.Chrome
+  install -m644 "$K/lib/steamjs.py" "$E/"; install -m755 "$K/lib/gamestile.py" "$E/"
+  if python3 "$E/gamestile.py" >/dev/null 2>&1; then
+    DONE+=("'E-Flix Games' tile in Steam (sign in once from Game Mode; it remembers you)")
+  else
+    SKIP+=("E-Flix Games tile: Steam wasn't reachable, run later: python3 $E/gamestile.py")
+  fi
   if [ -s "$HOME/.local/share/eflix/decksync-data/.romm-token" ]; then
     DONE+=("E-Flix Games save sync (already paired)")
   else
