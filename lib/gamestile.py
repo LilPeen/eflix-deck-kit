@@ -14,7 +14,12 @@ E = os.path.expanduser('~/.local/share/eflix/')
 A = E + 'art/games/'
 PROFILE = os.path.expanduser('~/.var/app/com.google.Chrome/config/eflix-gamemode')
 FLAGS = ('run --branch=stable --arch=x86_64 --command=/app/bin/chrome com.google.Chrome --user-data-dir=%s '
-         '--password-store=basic --no-first-run --kiosk --start-fullscreen --force-device-scale-factor=1.15' % PROFILE)
+         '--password-store=basic --no-first-run --kiosk --start-fullscreen --force-device-scale-factor=1.15 '
+         # the site may talk to this Deck's own Deck Play helper (127.0.0.1) without a local-network prompt
+         '--disable-features=WebAssemblyTrapHandler,DesktopPWAsRunOnOsLogin,LocalNetworkAccessChecks '
+         # real touch (games-intro.sh keeps Game Mode's touch on "native" for this tile) + hardware video decode for streams
+         '--touch-events=enabled --ignore-gpu-blocklist '
+         '--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks' % PROFILE)
 ART = {0: 'games_p.png', 3: 'games_w.png', 1: 'games_hero.jpg', 2: 'games_logo.png'}
 ART_VERSION = '2'          # bump when the art changes, so --fix re-applies it
 
@@ -37,6 +42,7 @@ def opts_of(appid):
 
 
 def launch(url):
+    url = url.split('?')[0].rstrip('/') + '/?eflix-deck=1'       # tells the site it runs on a Deck (Deck Play)
     intro = E + 'games-intro.sh'
     pre = '"%s" %%command%% ' % intro if os.path.isfile(intro) and os.access(intro, os.X_OK) else ''
     return '%s%s %s' % (pre, FLAGS, url)

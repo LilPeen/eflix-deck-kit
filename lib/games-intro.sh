@@ -7,6 +7,17 @@ V="$HOME/.local/share/eflix/art/esde/intro.webm"
 D="$HOME/.local/share/eflix/decksync-data"; LOG="$D/games-intro.log"; GAP="$D/games-intro.gap"
 LEN=8.6
 wins() { xdotool search --onlyvisible --class "Google-chrome" 2>/dev/null | sort; }
+# Game Mode turns taps into mouse clicks for non-Steam tiles (first tap = hover). While this tile is in front, keep
+# gamescope's touch mode on native touch (4, what Steam's own UI uses) so the site gets real touches.
+app=$(( (${SteamGameId:-0} >> 32) & 0xFFFFFFFF )); [ "$app" = 0 ] && app=${SteamAppId:-0}
+if [ "$app" != 0 ] && command -v xprop >/dev/null; then
+  ( sleep 3; while pgrep -f "[/]app/extra/chrome .*eflix-gamemode" >/dev/null || [ $SECONDS -lt 60 ]; do
+      f=$(xprop -display :0 -root GAMESCOPE_FOCUSED_APP 2>/dev/null | awk '{print $NF}')
+      m=$(xprop -display :0 -root STEAM_TOUCH_CLICK_MODE 2>/dev/null | awk '{print $NF}')
+      [ "$f" = "$app" ] && [ "$m" != 4 ] && xprop -display :0 -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4
+      sleep 1
+    done ) >/dev/null 2>&1 &
+fi
 if [ ! -f "$V" ] || [ -e "$HOME/.local/share/eflix/no-intro" ] || ! command -v ffplay >/dev/null || ! command -v xdotool >/dev/null \
    || pgrep -f "[/]app/extra/chrome .*eflix-gamemode" >/dev/null; then    # already open: no intro (match Chrome itself, not this script)
   exec "$@"
@@ -16,7 +27,6 @@ now() { date +%s.%N; }
 before=$(wins)
 SDL_VIDEODRIVER=x11 timeout 40 ffplay -hide_banner -loglevel error -fs -noborder -window_title "E-Flix intro" "$V" </dev/null >/dev/null 2>&1 &
 p=$!; tv=$(now)
-app=$(( (${SteamGameId:-0} >> 32) & 0xFFFFFFFF )); [ "$app" = 0 ] && app=${SteamAppId:-0}
 ( for i in $(seq 1 40); do
     w=$(xdotool search --name "^E-Flix intro$" 2>/dev/null | head -1)
     if [ -n "$w" ]; then

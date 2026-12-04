@@ -193,6 +193,9 @@ D
   flatpak info com.google.Chrome >/dev/null 2>&1 || flatpak install -y --user --noninteractive flathub com.google.Chrome
   install -m644 "$K/lib/steamjs.py" "$E/"; install -m755 "$K/lib/gamestile.py" "$K/lib/games-intro.sh" "$E/"
   mkdir -p "$E/art/games" "$E/art/esde"; cp "$K"/art/games/* "$E/art/games/"; cp "$K/art/esde/intro.webm" "$E/art/esde/"
+  # Deck Play: Play/Stream on the site starts the game on this Deck when it can run it (local helper, 127.0.0.1 only)
+  install -m755 "$K/lib/deckplay.py" "$E/"; cp "$K/units/eflix-deckplay.service" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now eflix-deckplay.service
   if python3 "$E/gamestile.py" >/dev/null 2>&1; then
     DONE+=("'E-Flix Games' tile in Steam (sign in once from Game Mode; it remembers you)")
   else

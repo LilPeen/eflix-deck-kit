@@ -2,8 +2,8 @@
 # E-Flix Deck Kit: remove the kit's own pieces (buttons, timers, save-sync hooks). Decky, its plugins, EmuDeck,
 # RustDesk and your game settings stay (remove plugins in Decky, incl. E-Flix Mods; apps in Discover). Saves are never deleted.
 E="$HOME/.local/share/eflix"
-systemctl --user disable --now esde-romm-mydeck.timer eflix-kit-update.timer decksync.timer decksync-rehook.path esde-romm.timer esde-romm-setup.path eflix-rustdesk-awake.service eflix-epic-hook.path 2>/dev/null
-rm -f "$HOME"/.config/systemd/user/{esde-romm-mydeck.service,esde-romm-mydeck.timer,eflix-kit-update.service,eflix-kit-update.timer,decksync.service,decksync.timer,decksync-rehook.path,decksync-rehook.service,esde-romm.service,esde-romm.timer,esde-romm-setup.path,esde-romm-setup.service,eflix-rustdesk-awake.service,eflix-epic-hook.path,eflix-epic-hook.service}
+systemctl --user disable --now esde-romm-mydeck.timer eflix-kit-update.timer decksync.timer decksync-rehook.path esde-romm.timer esde-romm-setup.path eflix-rustdesk-awake.service eflix-epic-hook.path eflix-deckplay.service 2>/dev/null
+rm -f "$HOME"/.config/systemd/user/{esde-romm-mydeck.service,esde-romm-mydeck.timer,eflix-kit-update.service,eflix-kit-update.timer,decksync.service,decksync.timer,decksync-rehook.path,decksync-rehook.service,esde-romm.service,esde-romm.timer,esde-romm-setup.path,esde-romm-setup.service,eflix-rustdesk-awake.service,eflix-epic-hook.path,eflix-epic-hook.service,eflix-deckplay.service}
 rm -f "$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d/eflix-gamemode.conf"
 systemctl --user daemon-reload
 L=$(grep -oP '^emulationPath="?\K[^"]*' "$HOME/.config/EmuDeck/settings.sh" 2>/dev/null | head -1)/tools/launchers
@@ -41,6 +41,6 @@ run('for (const a of collectionStore.allAppsCollection.allApps.filter(a=>a.app_t
     ' if (lo === %s) SteamClient.Apps.SetAppLaunchOptions(a.appid, ""); } return 1;' % json.dumps(want))
 PY
 rm -f "$HOME/Desktop/RetroAchievements.desktop" "$E"/decksync-data/perf-*.json
-rm -f "$E"/{perfpreset.py,ra-login.py,kit-update.sh,launch-hook,padkeys.py,deckart.py,esde-romm,steamjs.py,steamside.py,esde-free.sh,esde-intro.sh,decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,epic-saves.sh,switchmods.py,rustdesk-awake.sh,gamestile.py,games-intro.sh}
+rm -f "$E"/{perfpreset.py,ra-login.py,kit-update.sh,launch-hook,padkeys.py,deckart.py,esde-romm,steamjs.py,steamside.py,esde-free.sh,esde-intro.sh,decksync,decksync-hooks.sh,pair.sh,gamesettings.py,gamesettings.sh,eoptimizer.py,eoptimizer.sh,geproton.sh,epic-login.sh,epic-saves.sh,switchmods.py,rustdesk-awake.sh,gamestile.py,games-intro.sh,deckplay.py}
 echo "In Steam, remove the 'E-Flix Retro Vault' and 'Game Over' tiles yourself (Manage > Remove non-Steam game)."
 echo "E-Flix Deck Kit pieces removed. Save-sync data (incl. local save history) stays in $E/decksync-data."

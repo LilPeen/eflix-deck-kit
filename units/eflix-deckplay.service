@@ -1,0 +1,11 @@
+[Unit]
+Description=E-Flix Deck Play: lets the E-Flix Games tile start games on this Deck (local only, 127.0.0.1:47991)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/deckplay.py serve
+Restart=on-failure
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=default.target
