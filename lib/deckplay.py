@@ -236,8 +236,13 @@ def play(rid, name):
     c = command(rid)
     if not c.get('ok'):
         return c
-    json.dump({'rid': rid, 'name': name, 'cmd': c['cmd'], 'cwd': c.get('cwd'), 'at': time.time()}, open(NEXT, 'w'))
     t = tile()
+    try:     # Steam adds two pages per launch; run_next steps back over them when the game ends
+        hist = steam('return SteamUIStore.GetFocusedWindowInstance().m_history.location.key || null')
+    except Exception:
+        hist = None
+    json.dump({'rid': rid, 'name': name, 'cmd': c['cmd'], 'cwd': c.get('cwd'), 'at': time.time(), 'hist': hist},
+              open(NEXT, 'w'))
     gid = str((t << 32) | 0x02000000)
     steam('SteamClient.Apps.RunGame(%s, "", -1, 100); return 1;' % json.dumps(gid))
     log('play %s (%s) via %s: %s' % (rid, name, c['emulator'], c['cmd']))
@@ -252,10 +257,22 @@ def run_next():
     if time.time() - j.get('at', 0) > 300:
         sys.exit('queued game is stale')
     os.remove(NEXT)
-    open(NEXT + '.running', 'w').write(str(os.getpid()))     # exec keeps this pid until the game exits
-    if j.get('cwd') and os.path.isdir(j['cwd']):
-        os.chdir(j['cwd'])
-    os.execvp('bash', ['bash', '-c', j['cmd']])
+    open(NEXT + '.running', 'w').write(str(os.getpid()))     # this pid lives until the game exits
+    rc = subprocess.call(['bash', '-c', j['cmd']], cwd=j['cwd'] if j.get('cwd') and os.path.isdir(j['cwd']) else None)
+    try:
+        os.remove(NEXT + '.running')
+    except OSError:
+        pass
+    # each site launch left its pages in Steam's back history, so Back walked E-Flix Games > E-Flix Play > ...;
+    # step back over the pages this launch added (focus stays on E-Flix Games)
+    try:
+        if j.get('hist'):
+            steam('const h=SteamUIStore.GetFocusedWindowInstance().m_history; '
+                  'for (let i=0; i<4 && h.location.key!==%s; i++) { h.goBack(); await new Promise(r=>setTimeout(r,400)); } '
+                  'return h.location.key' % json.dumps(j['hist']))
+    except Exception as ex:
+        log('history cleanup failed: %s' % ex)
+    sys.exit(rc)
 
 
 # ---------------- local helper ----------------
