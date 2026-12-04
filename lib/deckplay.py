@@ -139,6 +139,21 @@ def locate(rid):
                 for g in sorted(os.listdir(os.path.join(d, n))):
                     if g.lower().endswith(getattr(er, 'GAME_EXT_SWITCH', ('.nsp', '.xci'))):
                         return folder, os.path.join(d, n, g)
+    # games kept as a folder (Switch copies from My Deck) have no placeholder entry: ask E-Flix Games for its name
+    try:
+        rom = ds.api('GET', '/roms/%d' % rid)
+        folder = er.SYSTEMS.get(rom.get('platform_fs_slug') or '') or er.SYSTEMS.get(rom.get('platform_slug') or '')
+        if folder and rom.get('fs_name'):
+            p = os.path.join(er.ROMS, folder, rom['fs_name'])
+            if os.path.isfile(p):
+                return folder, p
+            if os.path.isdir(p):
+                exts = getattr(er, 'GAME_EXT_SWITCH', ('.nsp', '.xci'))
+                games = sorted(g for g in os.listdir(p) if g.lower().endswith(exts) and os.path.isfile(os.path.join(p, g)))
+                if games:
+                    return folder, os.path.join(p, games[0])
+    except Exception:
+        pass
     return None, None
 
 
@@ -229,6 +244,51 @@ def running():
         return False
 
 
+# ---------------- download first (games not on the Deck yet) ----------------
+# Started from the site, the download runs here, before Steam is involved: the site shows its progress (GET /progress)
+# with a Cancel button (POST /cancel). Inside a Steam launch the progress window could not be shown.
+DL = {'state': None}
+
+
+class _SiteProgress:
+    def __init__(self, title):
+        DL.update(state='downloading', pct=0, text=title)
+
+    def cancelled(self):
+        return bool(DL.get('cancel'))
+
+    def set(self, pct, text):
+        DL.update(pct=pct, text=text)
+
+    def close(self):
+        pass
+
+
+def _download_then_play(rid, name, path):
+    import threading
+    def work():
+        er.Progress = _SiteProgress
+        er.error = lambda msg: (er.log('fetch: ' + msg), DL.update(state='error', text=msg))
+        try:
+            rc = er.fetch([path])
+        except Exception as ex:
+            rc = 3; DL.update(state='error', text=str(ex)[:200])
+        if DL.get('cancel'):
+            DL.update(state='cancelled', text='Download cancelled'); return
+        if rc != 0 or er.is_stub(path):
+            if DL.get('state') != 'error':
+                DL.update(state='error', text='The download did not finish.')
+            return
+        DL.update(state='starting', pct=100, text='Starting %s' % (name or 'the game'))
+        try:
+            r = play(rid, name)
+            DL.update(state='started' if r.get('ok') else 'error', text=r.get('why') or DL['text'])
+        except Exception as ex:
+            DL.update(state='error', text=str(ex)[:200])
+    DL.clear(); DL.update(state='downloading', rid=rid, pct=0, text='Getting ready...', at=time.time())
+    threading.Thread(target=work, daemon=True).start()
+
+
 def play(rid, name):
     if running() or (os.path.exists(NEXT) and time.time() - os.path.getmtime(NEXT) < 30):
         log('play %s ignored: a game from the site is already starting/running' % rid)
@@ -236,6 +296,12 @@ def play(rid, name):
     c = command(rid)
     if not c.get('ok'):
         return c
+    if not c['local']:
+        if DL.get('state') in ('downloading', 'starting'):
+            return {'ok': True, 'already': True}
+        _download_then_play(rid, name, c['path'])
+        log('download %s (%s) for %s' % (rid, name, c['emulator']))
+        return {'ok': True, 'downloading': True, 'emulator': c['emulator'], 'local': False}
     t = tile()
     try:     # Steam adds two pages per launch; run_next steps back over them when the game ends
         hist = steam('return SteamUIStore.GetFocusedWindowInstance().m_history.location.key || null')
@@ -243,6 +309,11 @@ def play(rid, name):
         hist = None
     json.dump({'rid': rid, 'name': name, 'cmd': c['cmd'], 'cwd': c.get('cwd'), 'at': time.time(), 'hist': hist},
               open(NEXT, 'w'))
+    # a previous E-Flix Play session still closing down makes Steam refuse with "Game already running"
+    for _ in range(40):
+        if subprocess.run(['pgrep', '-f', 'reaper SteamLaunch AppId=%d ' % t], capture_output=True).returncode != 0:
+            break
+        time.sleep(0.5)
     gid = str((t << 32) | 0x02000000)
     steam('SteamClient.Apps.RunGame(%s, "", -1, 100); return 1;' % json.dumps(gid))
     log('play %s (%s) via %s: %s' % (rid, name, c['emulator'], c['cmd']))
@@ -329,6 +400,8 @@ class H(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         if p == '/ping':
             return self._send(200, {'ok': True, 'v': 1})
+        if p == '/progress':
+            return self._send(200, {k: DL.get(k) for k in ('state', 'pct', 'text', 'rid')})
         if p == '/can':
             rid, _ = self._rid()
             c = command(rid) if rid else {'ok': False}
@@ -344,6 +417,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._ok_origin():
             return self._send(403, {'ok': False})
+        if urllib.parse.urlparse(self.path).path == '/cancel':
+            DL['cancel'] = True
+            return self._send(200, {'ok': True})
         if urllib.parse.urlparse(self.path).path == '/play':
             rid, name = self._rid()
             try:

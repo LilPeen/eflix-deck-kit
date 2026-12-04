@@ -829,6 +829,14 @@ def gamescope_show(pid, name='E-Flix'):
 QUIET = False      # background downloads (My Deck): no windows, log only
 
 
+def zenv():
+    """Environment for our zenity windows. A game started through Steam carries Steam's overlay in LD_PRELOAD, which
+    made zenity exit within a second (no download progress when E-Flix Games started a game on the Deck)."""
+    e = dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11'))
+    e.pop('LD_PRELOAD', None)
+    return e
+
+
 class Progress:
     def __init__(self, title):
         self.p, self.t = None, time.time()
@@ -838,7 +846,7 @@ class Progress:
             self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + title,
                                        '--percentage=0', '--auto-close', '--width=520'],
                                       stdin=subprocess.PIPE, text=True,
-                                      env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
+                                      env=zenv())
             gamescope_show(self.p.pid, 'E-Flix Games')
         except Exception:
             self.p = None
@@ -871,8 +879,7 @@ def error(msg):
     if QUIET:
         return
     try:
-        p = subprocess.Popen(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg],
-                             env=dict(os.environ, GDK_BACKEND=os.environ.get('GDK_BACKEND', 'x11')))
+        p = subprocess.Popen(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg], env=zenv())
         gamescope_show(p.pid, 'E-Flix Games')
         p.wait(timeout=600)
     except Exception:
@@ -1003,8 +1010,9 @@ def fetch(args):
     s2.setdefault('index', {})[path] = rid
     ds.save_json(ds.STATE, s2)
     log('fetch: downloaded %s (%s, %.0f MB/s)' % (rom.get('name'), gb(total), total / 1e6 / max(1, time.time() - t0)))
-    try:
-        collection(art=False)      # shows up under On this Deck the next time ES-DE starts
+    try:   # "On this Deck" list: in the background, so the game starts right away (this took minutes on a busy SD)
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'collection-quick'], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
     return 0
@@ -1265,4 +1273,5 @@ if __name__ == '__main__':
     if cmd in ('stubs', 'setup') and not ds.sd_ready():
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,
-     'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo, 'mydeck': mydeck}[cmd]()
+     'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo, 'mydeck': mydeck,
+     'collection-quick': lambda: collection(art=False)}[cmd]()
