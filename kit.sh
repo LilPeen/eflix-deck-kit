@@ -191,7 +191,8 @@ D
   cp "$ICON" "$E/eflix-192.png"
   # E-Flix Games tile in Steam: the site full screen in Chrome (own Game Mode profile, logins kept without the wallet)
   flatpak info com.google.Chrome >/dev/null 2>&1 || flatpak install -y --user --noninteractive flathub com.google.Chrome
-  install -m644 "$K/lib/steamjs.py" "$E/"; install -m755 "$K/lib/gamestile.py" "$E/"
+  install -m644 "$K/lib/steamjs.py" "$E/"; install -m755 "$K/lib/gamestile.py" "$K/lib/games-intro.sh" "$E/"
+  mkdir -p "$E/art/games" "$E/art/esde"; cp "$K"/art/games/* "$E/art/games/"; cp "$K/art/esde/intro.webm" "$E/art/esde/"
   if python3 "$E/gamestile.py" >/dev/null 2>&1; then
     DONE+=("'E-Flix Games' tile in Steam (sign in once from Game Mode; it remembers you)")
   else

@@ -34,19 +34,25 @@ put "$N/lib/esde-romm" "$E/esde-romm" 755
 [ -e "$E/steamside.py" ] && { [ -e "$E/esde-intro.sh" ] || : > "$E/esde-intro.sh"; }
 [ -e "$E/launch-hook" ] && for f in perfpreset.py ra-login.py switchmods.py; do [ -e "$E/$f" ] || : > "$E/$f"; done
 [ -e "$E/epic-login.sh" ] && { [ -e "$E/epic-saves.sh" ] || : > "$E/epic-saves.sh"; }
-[ -e "$E/pair.sh" ] && { [ -e "$E/gamestile.py" ] || : > "$E/gamestile.py"; [ -e "$E/steamjs.py" ] || : > "$E/steamjs.py"; }
+if [ -e "$E/gamestile.py" ]; then          # E-Flix Games tile: intro + art arrived after the tile itself
+  [ -e "$E/games-intro.sh" ] || : > "$E/games-intro.sh"
+  mkdir -p "$E/art/games" "$E/art/esde"
+  for f in "$N"/art/games/*; do [ -e "$E/art/games/$(basename "$f")" ] || : > "$E/art/games/$(basename "$f")"; done
+  [ -e "$E/art/esde/intro.webm" ] || : > "$E/art/esde/intro.webm"
+fi
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
   cp "$N/units/eflix-epic-hook.path" "$N/units/eflix-epic-hook.service" "$U/" && newunits=1 && epicunits=1
 fi
 if [ -e "$U/esde-romm.timer" ] && [ ! -e "$U/esde-romm-mydeck.timer" ]; then
   cp "$N/units/esde-romm-mydeck.service" "$N/units/esde-romm-mydeck.timer" "$U/" && newunits=1
 fi
-for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
+for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh games-intro.sh pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
          eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
   put "$N/lib/$f" "$E/$f" 755
 done
 for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
 put "$N/lib/gamestile.py" "$E/gamestile.py" 755
+for f in "$N"/art/games/*; do put "$f" "$E/art/games/$(basename "$f")" 644; done
 for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
 units=0
 PD="$HOME/.config/systemd/user/plasma-xdg-desktop-portal-kde.service.d"   # Game Mode: KDE portal headless instead of crashing

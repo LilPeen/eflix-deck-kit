@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """E-Flix Games tile in Steam: the E-Flix Games site full screen in Chrome, for Game Mode. Idempotent.
    gamestile.py          add the tile if missing (address from ~/.config/eflix/decksync.conf), fix it if there
-   gamestile.py --fix    only fix an existing tile's launch options (used by the weekly kit update)
-Standard launch: Chrome (flatpak) with its own Game Mode profile, so a Chrome left open in Desktop Mode can't lock it,
-and logins saved without the KDE wallet (which isn't running in Game Mode); zoom 1.15 fits the site's top bar."""
-import json, os, re, sys
+   gamestile.py --fix    only fix an existing tile (used by the weekly kit update)
+Standard launch: E-FLIX intro (games-intro.sh), then Chrome (flatpak) with its own Game Mode profile, so a Chrome left
+open in Desktop Mode can't lock it, logins saved without the KDE wallet (not running in Game Mode); zoom 1.15 fits the
+site's top bar. Steam art (cover, wide, hero, logo, icon) from art/games, applied once per tile."""
+import base64, json, os, re, sys
 sys.path.insert(0, os.path.expanduser('~/.local/share/eflix'))
 from steamjs import run
 
 NAME = 'E-Flix Games'
 E = os.path.expanduser('~/.local/share/eflix/')
+A = E + 'art/games/'
 PROFILE = os.path.expanduser('~/.var/app/com.google.Chrome/config/eflix-gamemode')
 FLAGS = ('run --branch=stable --arch=x86_64 --command=/app/bin/chrome com.google.Chrome --user-data-dir=%s '
          '--password-store=basic --no-first-run --kiosk --start-fullscreen --force-device-scale-factor=1.15' % PROFILE)
+ART = {0: 'games_p.png', 3: 'games_w.png', 1: 'games_hero.jpg', 2: 'games_logo.png'}
+ART_VERSION = '2'          # bump when the art changes, so --fix re-applies it
 
 
 def web_url():
@@ -32,6 +36,27 @@ def opts_of(appid):
                'r(x.strLaunchOptions||"")})});' % appid)
 
 
+def launch(url):
+    intro = E + 'games-intro.sh'
+    pre = '"%s" %%command%% ' % intro if os.path.isfile(intro) and os.access(intro, os.X_OK) else ''
+    return '%s%s %s' % (pre, FLAGS, url)
+
+
+def art(appid):
+    mark = A + '.applied-%d' % appid
+    if not os.path.isdir(A) or (os.path.exists(mark) and open(mark).read().strip() == ART_VERSION):
+        return False
+    for t, f in ART.items():
+        if os.path.exists(A + f):
+            b = base64.b64encode(open(A + f, 'rb').read()).decode()
+            run('await SteamClient.Apps.SetCustomArtworkForApp(%d, "%s", "%s", %d); return 1;'
+                % (appid, b, 'jpg' if f.endswith('.jpg') else 'png', t))
+    if os.path.exists(A + 'games_icon.png'):
+        run('SteamClient.Apps.SetShortcutIcon(%d, %s); return 1;' % (appid, json.dumps(A + 'games_icon.png')))
+    open(mark, 'w').write(ART_VERSION)
+    return True
+
+
 apps = run('return collectionStore.allAppsCollection.allApps.filter(a=>a.app_type==1073741824)'
            '.map(a=>[a.appid,a.display_name]);')
 tile = next((i for i, n in apps if n == NAME), None)
@@ -44,20 +69,18 @@ if tile:
     url = m.group(1) if m else web_url()
     if not url:
         sys.exit('no E-Flix Games address')
-    want = '%s %s' % (FLAGS, url)
+    want = launch(url)
     if cur.strip() != want:
         run('SteamClient.Apps.SetShortcutLaunchOptions(%d, %s); return 1;' % (tile, json.dumps(want)))
-    print(json.dumps({'tile': tile, 'changed': cur.strip() != want}))
+    print(json.dumps({'tile': tile, 'changed': cur.strip() != want, 'art': art(tile)}))
     sys.exit(0)
 
 if '--fix' in sys.argv:
     sys.exit(0)
 url = web_url()
 if not url:
-    sys.exit('no E-Flix Games address (pick save sync in the kit and enter it)')
+    sys.exit('no E-Flix Games address (pick E-Flix Games in the kit and enter it)')
 tile = run('const id = await SteamClient.Apps.AddShortcut(%s, "/usr/bin/flatpak", "/usr/bin/", ""); '
            'SteamClient.Apps.SetShortcutName(id, %s); return id;' % (json.dumps(NAME), json.dumps(NAME)))
-run('SteamClient.Apps.SetShortcutLaunchOptions(%d, %s); return 1;' % (tile, json.dumps('%s %s' % (FLAGS, url))))
-if os.path.exists(E + 'eflix-192.png'):
-    run('SteamClient.Apps.SetShortcutIcon(%d, %s); return 1;' % (tile, json.dumps(E + 'eflix-192.png')))
-print(json.dumps({'tile': tile, 'added': True}))
+run('SteamClient.Apps.SetShortcutLaunchOptions(%d, %s); return 1;' % (tile, json.dumps(launch(url))))
+print(json.dumps({'tile': tile, 'added': True, 'art': art(tile)}))
