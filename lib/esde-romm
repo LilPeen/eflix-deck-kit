@@ -529,6 +529,10 @@ LIBRARY_BROWSE = ds.ECONF.get('ESDE_LIBRARY', '0') == '1'   # whole RomM library
 
 
 def stubs():
+    try:
+        eden_addons()
+    except Exception as ex:
+        log('eden: %s' % str(ex)[:150])
     if not LIBRARY_BROWSE:
         collection(); return
     if not ds.sd_ready() or not os.path.exists(ds.TOKEN) or not ds.online(4):
@@ -539,13 +543,24 @@ def stubs():
     cover_todo = []
     names = {}
     folder_games = {}
+    sw_new = []
     for folder, it in all_roms():
         name = stub_name(folder, it)
         if not name:
             gd = os.path.join(ROMS, folder, it['fs_name'])
+            sp = sw_stub(gd, it) if folder == 'switch' else None
+            if sp:                                               # Switch game folder not on the Deck: placeholder
+                rel = os.path.relpath(sp, os.path.join(ROMS, folder))
+                want[sp] = it['id']
+                nm = names.setdefault(folder, {}); nm[rel] = it['id']; nm[it['fs_name']] = it['id']
+                sw_new.append((rel, it))
+                if it.get('path_cover_small'):
+                    cover_todo.append((folder, os.path.splitext(rel)[0], it['path_cover_small']))
+                continue
             if folder == 'switch' and os.path.isdir(gd):        # Switch game folder on the Deck: name + cover
-                for g in os.listdir(gd):
-                    if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(gd, g)):
+                names.setdefault(folder, {})[it['fs_name']] = it['id']
+                for g in [switch_base([x for x in os.listdir(gd) if os.path.isfile(os.path.join(gd, x))])]:
+                    if g and g.lower().endswith(GAME_EXT_SWITCH):
                         rel = it['fs_name'] + '/' + g
                         folder_games.setdefault(folder, {})[rel] = {'title': it.get('name') or it['fs_name'],
                                                                     'meta': meta_tags(it), 'rid': it['id'],
@@ -606,6 +621,22 @@ def stubs():
             gamelist_add(folder, new)
             gamelist_names(folder, {n: {'title': it.get('name') or n, 'meta': meta_tags(it)} for n, it in items
                                     if os.path.exists(os.path.join(d, n)) and is_stub(os.path.join(d, n))})
+    if sw_new and not esde_running():
+        gamelist_add('switch', sw_new)
+        gamelist_names('switch', {r: {'title': it.get('name') or it['fs_name'], 'meta': meta_tags(it)} for r, it in sw_new})
+    # Switch folder placeholders whose game left RomM (or got a new base file name)
+    swd = os.path.join(ROMS, 'switch')
+    for g in (os.listdir(swd) if os.path.isdir(swd) else []):
+        gd = os.path.join(swd, g)
+        if os.path.isdir(gd) and not g.startswith('.'):
+            for f in os.listdir(gd):
+                p = os.path.join(gd, f)
+                if p not in want and os.path.isfile(p) and is_stub(p):
+                    os.remove(p); removed += 1
+            try:
+                os.rmdir(gd)                 # only when empty
+            except OSError:
+                pass
     # placeholders whose game left RomM
     for folder in SYSTEMS.values():
         d = os.path.join(ROMS, folder)
@@ -661,6 +692,69 @@ def stubs():
 COLL = 'On this Deck'
 COLLS = (COLL,)
 GAME_EXT_SWITCH = ('.nsp', '.xci', '.nsz', '.xcz')
+SW_ADDON = re.compile(r'(?i)(^|/)(updates?|dlcs?|upd)/|[\[(](upd|update|dlc)\b')
+
+
+def switch_base(rels):
+    """The base game among a Switch game folder's files (paths inside the folder): title id ending in 000 (updates end
+    in 800, DLC in anything else), not in updates/ or dlc/, then the shallowest."""
+    def key(r):
+        m = re.search(r'\[([0-9A-Fa-f]{16})\]', r)
+        return (0 if m and m.group(1).endswith('000') else 1 if not m else 2, 1 if SW_ADDON.search(r) else 0,
+                r.count('/'), r.lower())
+    c = [r for r in rels if r.lower().endswith(GAME_EXT_SWITCH)]
+    return min(c, key=key) if c else None
+
+
+def write_stub(p, rid):
+    with open(p, 'wb') as f:
+        f.write(MAGIC + b'\nrom=%d\n' % rid + b'This game is in E-Flix Games (RomM). Start it in ES-DE '
+                b'and the Deck downloads it first.\n')
+
+
+def eden_addons():
+    """Eden only loads updates/DLC it can find: point its external content folder at the Switch roms folder (scanned
+    with sub-folders), so a game folder's updates/ and dlc/ work. Only while Eden is closed (it rewrites its config
+    on exit); leaves any folder you added yourself alone."""
+    ini = os.path.join(HOME, '.config/eden/qt-config.ini')
+    sw = os.path.join(ROMS, 'switch')
+    if not os.path.isfile(ini) or not os.path.isdir(sw) or \
+            subprocess.run(['pgrep', '-f', '[E]den.*AppImage|/bin/eden '], capture_output=True).returncode == 0:
+        return
+    s = open(ini, encoding='utf-8', errors='replace').read()
+    m = re.search(r'^Paths\\external_content_dirs\\size=(\d+)$', s, re.M)
+    if not m or re.search(r'^Paths\\external_content_dirs\\\d+\\path=' + re.escape(sw) + '$', s, re.M):
+        return
+    n = int(m.group(1)) + 1
+    new = 'Paths\\external_content_dirs\\size=%d\nPaths\\external_content_dirs\\%d\\path=%s' % (n, n, sw)
+    write_if_changed(ini, s[:m.start()] + new + s[m.end():])
+    log('eden: updates/DLC folders on (external content: %s)' % sw)
+
+
+def sw_stub(gd, it):
+    """Switch game kept as a folder (base game + updates/DLC). Not on the Deck: its placeholder is the base game's
+    file inside the folder (made here if missing), so it looks the same as a downloaded one and downloads on start.
+    Returns that path, or None when the game is on the Deck (or RomM lists no game file)."""
+    st_ = []
+    if os.path.isdir(gd):
+        top = [f for f in os.listdir(gd) if os.path.isfile(os.path.join(gd, f))]
+        st_ = [f for f in top if is_stub(os.path.join(gd, f))]
+        if not st_ and any(f.lower().endswith(GAME_EXT_SWITCH) for f in top):
+            return None
+    rom = ds.api('GET', '/roms/%d' % it['id'])
+    root = os.path.join(rom['fs_path'], rom['fs_name'])
+    base = switch_base([os.path.relpath(os.path.join(f['file_path'], f['file_name']), root)
+                        for f in rom.get('files') or []])
+    if not base or base.startswith('..'):
+        return None
+    p = os.path.join(gd, base)
+    for f in st_:                      # placeholder under an old file name (game renamed/fixed in E-Flix Games)
+        if os.path.join(gd, f) != p:
+            os.remove(os.path.join(gd, f))
+    if not (os.path.isfile(p) and is_stub(p)):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        write_stub(p, it['id'])
+    return p
 
 
 def esde_settings_collection():
@@ -777,9 +871,10 @@ def collection(art=True):
             if f.startswith('.') or f.lower().endswith(('.txt', '.xml', '.cfg', '.ini', '.sh')):
                 continue
             if os.path.isdir(p):
-                if folder == 'switch':   # game folder: base game file(s) only, not updates/DLC
-                    out += [os.path.join(p, g) for g in sorted(os.listdir(p))
-                            if g.lower().endswith(GAME_EXT_SWITCH) and os.path.isfile(os.path.join(p, g))]
+                if folder == 'switch':   # game folder: base game only, not updates/DLC or a placeholder
+                    b = switch_base([g for g in os.listdir(p) if os.path.isfile(os.path.join(p, g))
+                                     and not is_stub(os.path.join(p, g))])
+                    out += [os.path.join(p, b)] if b else []
                 continue
             if is_stub(p) or os.path.getsize(p) < 1024:
                 continue
@@ -958,6 +1053,9 @@ def fetch(args):
         return 3
     multi = path.endswith('.m3u') and rom.get('has_multiple_files')
     dest_root = os.path.join(ROMS, folder, '.eflix-discs') if multi else os.path.dirname(path)
+    sw = folder.split('/')[0] == 'switch' and folder != 'switch'      # Switch game folder: base + updates/DLC
+    if sw:
+        folder = 'switch'
     base = base_url()
     tok = open(ds.TOKEN).read().strip()
     pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)))
@@ -968,11 +1066,17 @@ def fetch(args):
             if rel.startswith('..'):
                 continue
             dest = os.path.join(dest_root, rel) if multi else os.path.join(dest_root, '.' + os.path.basename(path) + '.part')
+            sep = multi           # own file next to the game (discs; Switch updates/DLC) instead of the placeholder
+            if sw:
+                dest = os.path.join(ROMS, folder, rel)
+                sep = dest != path
+                if not sep:
+                    dest = os.path.join(os.path.dirname(path), '.' + os.path.basename(path) + '.part')
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             url = base + '/roms/%d/content/%s?file_ids=%d' % (rid, urllib.parse.quote(f['file_name']), f['id'])
-            part = dest + ('.part' if multi else '')
+            part = dest + ('.part' if sep else '')
             size = f.get('file_size_bytes') or 0
-            if multi and os.path.isfile(dest) and size and os.path.getsize(dest) == size:
+            if sep and os.path.isfile(dest) and size and os.path.getsize(dest) == size:
                 got.append(dest); done += size; continue          # disc already finished on an earlier try
             have = os.path.getsize(part) if os.path.isfile(part) else 0
             hdr = dict(ds.UA, Authorization='Bearer ' + tok)
@@ -998,7 +1102,7 @@ def fetch(args):
                             el = max(0.5, time.time() - t0)
                             pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
                                 rom.get('name'), gb(done), gb(total), (done - skipped) / 1e6 / el))
-            if multi:
+            if sep:
                 os.replace(part, dest); got.append(dest)
             else:
                 got.append(part)
@@ -1024,7 +1128,11 @@ def fetch(args):
         with open(path, 'w') as m:
             m.write(''.join(os.path.relpath(c, os.path.dirname(path)) + '\n' for c in cues))
     else:
-        os.replace(got[0], path)
+        bp = [g for g in got if g.endswith('.part')]
+        if not bp:
+            error('%s: E-Flix Games has no game file for this download.' % rom.get('name'))
+            return 3
+        os.replace(bp[0], path)
         # trimmed GameCube discs: some games read the (empty) end of the disc and stop with "The disc could not
         # be read". Pad to a full disc as a sparse file: no extra download, no extra space.
         if folder.split('/')[0] == 'gc' and path.lower().endswith('.iso') and os.path.getsize(path) < 1459978240:
@@ -1042,6 +1150,8 @@ def fetch(args):
     # let save sync know this game now (index matches by name)
     s2 = ds.load(ds.STATE, {})
     s2.setdefault('index', {})[path] = rid
+    if sw:
+        s2['index'][os.path.join(ROMS, 'switch', rom['fs_name'])] = rid     # the game folder (Game Over, save sync)
     ds.save_json(ds.STATE, s2)
     log('fetch: downloaded %s (%s, %.0f MB/s)' % (rom.get('name'), gb(total), total / 1e6 / max(1, time.time() - t0)))
     try:   # "On this Deck" list: in the background, so the game starts right away (this took minutes on a busy SD)
@@ -1251,14 +1361,20 @@ def remove_games(pick):
                     if '.eflix-discs' in disc and os.path.isdir(os.path.dirname(disc)):
                         shutil.rmtree(os.path.dirname(disc), ignore_errors=True)
             was_dir = os.path.isdir(p)
+            swb = None
+            if was_dir and g['folder'] == 'switch':      # Switch game folder: placeholder at its base game's path
+                swb = switch_base([os.path.relpath(os.path.join(dp, f), p) for dp, _, fs in os.walk(p) for f in fs])
             if was_dir:
                 shutil.rmtree(p)
+                if swb and g['rid'] and LIBRARY_BROWSE:     # (no placeholders without the whole-library view)
+                    os.makedirs(os.path.dirname(os.path.join(p, swb)), exist_ok=True)
+                    write_stub(os.path.join(p, swb), g['rid'])
             elif os.path.exists(p):
                 os.remove(p)
             for k in [k for k in lib if k == p or k.startswith(p + os.sep)]:
                 lib.pop(k, None)
             if g['rid'] and was_dir:
-                freed.add(g['rid'])      # game folders (Switch base + updates) can't be a download tile: just gone
+                freed.add(g['rid'])      # game folders: Switch ones are a placeholder again (above); others just gone
             elif g['rid']:
                 with open(p, 'wb') as f:
                     f.write(MAGIC + b'\nrom=%d\n' % g['rid'] + b'This game is in E-Flix Games (RomM). Start it in '
@@ -1273,6 +1389,62 @@ def remove_games(pick):
     dsst['library'] = lib
     ds.save_json(ds.STATE, dsst)
     collection()
+
+
+def switch_ondemand(apply=False):
+    """One-time move (owner, 2026-12-04): the library no longer copies every Switch game. Switch games it copied
+    become download-on-start placeholders again (same as Game Over), except games in the TV or My Deck collections
+    and games played on this Deck in the last 30 days, which stay. Saves are never touched. Dry run unless apply."""
+    dsst = ds.load(ds.STATE, {})
+    lib = dsst.get('library', {})
+    mydeck_ids = set()
+    tv = ds.wanted(mydeck_ids)                  # TV collection (+ LIBRARY_PLATFORMS); My Deck ids into mydeck_ids
+    plays = {}
+    try:
+        for line in open(os.path.join(ds.D, 'playlog.jsonl')):
+            r = json.loads(line)
+            t = time.mktime(time.strptime(r.get('at', ''), '%Y-%m-%d %H:%M'))
+            k = (r.get('game') or '').lower()
+            plays[k] = max(plays.get(k, 0), t)
+    except (OSError, ValueError):
+        pass
+    now, keep, free_, other = time.time(), [], [], []
+    for g in local_games():
+        if g['folder'] != 'switch':
+            continue
+        copied = [k for k in lib if k == g['path'] or k.startswith(g['path'] + os.sep)]
+        g['rid'] = g['rid'] or (lib[copied[0]] if copied else None)    # e.g. a folder only partly copied
+        last = max([g['last']] + [t for k, t in plays.items() if k and (k in g['name'].lower() or
+                                                                        g['name'].lower() in k)])
+        why = ('TV collection' if g['rid'] in tv else 'My Deck' if g['rid'] in mydeck_ids else
+               'played %s' % time.strftime('%F', time.localtime(last)) if now - last < 30 * 86400 else None)
+        if not copied:
+            other.append((g, why or 'downloaded by hand or by starting it'))
+        elif why:
+            keep.append((g, why, copied))
+        elif not g['rid']:
+            other.append((g, 'not in E-Flix Games'))
+        else:
+            free_.append(g)
+    for g, why, _ in keep:
+        print('KEEP  %-55s %9s  %s' % (g['name'][:55], gb(g['size']), why))
+    for g, why in other:
+        print('LEAVE %-55s %9s  %s' % (g['name'][:55], gb(g['size']), why))
+    for g in free_:
+        print('FREE  %-55s %9s  last played %s' % (g['name'][:55], gb(g['size']), time.strftime(
+            '%F', time.localtime(g['last'])) if g['last'] else 'never'))
+    print('frees %s (%d games), keeps %d' % (gb(sum(g['size'] for g in free_)), len(free_), len(keep)))
+    if not apply:
+        return
+    for g, why, copied in keep:
+        if g['rid'] not in tv:                  # hand over: a normal downloaded game from now on
+            for k in copied:
+                lib.pop(k, None)
+    dsst['library'] = lib
+    ds.save_json(ds.STATE, dsst)
+    log('switch on-demand: keeping %s' % ', '.join('%s (%s)' % (g['name'], w) for g, w, _ in keep))
+    remove_games(free_)
+    log('switch on-demand: freed %s in %d games' % (gb(sum(g['size'] for g in free_)), len(free_)))
 
 
 def free_list():
@@ -1308,4 +1480,5 @@ if __name__ == '__main__':
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,
      'free-list': free_list, 'theme': theme, 'saveinfo': saveinfo, 'mydeck': mydeck,
-     'collection-quick': lambda: collection(art=False)}[cmd]()
+     'collection-quick': lambda: collection(art=False),
+     'switch-ondemand': lambda: switch_ondemand('apply' in sys.argv[2:])}[cmd]()

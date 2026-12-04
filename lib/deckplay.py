@@ -122,6 +122,16 @@ def gamelist_choice(system, rel):
         return None, None
 
 
+def _folder_game(p):
+    """The base game file (or its placeholder) in a game folder such as switch/<game>/ (not an update or DLC)."""
+    exts = getattr(er, 'GAME_EXT_SWITCH', ('.nsp', '.xci'))
+    games = sorted(g for g in os.listdir(p) if g.lower().endswith(exts) and os.path.isfile(os.path.join(p, g)))
+    if not games:
+        return None
+    pick = getattr(er, 'switch_base', None)
+    return os.path.join(p, pick(games) if pick else games[0])
+
+
 def locate(rid):
     """Placeholder or real file for this E-Flix Games id: (folder, abs path)."""
     names = er.load(er.STATE, {}).get('names', {})
@@ -136,9 +146,9 @@ def locate(rid):
                     return folder, p
         for n in hit:                                   # Switch etc.: a folder named after the game
             if os.path.isdir(os.path.join(d, n)):
-                for g in sorted(os.listdir(os.path.join(d, n))):
-                    if g.lower().endswith(getattr(er, 'GAME_EXT_SWITCH', ('.nsp', '.xci'))):
-                        return folder, os.path.join(d, n, g)
+                b = _folder_game(os.path.join(d, n))
+                if b:
+                    return folder, b
     # games kept as a folder (Switch copies from My Deck) have no placeholder entry: ask E-Flix Games for its name
     try:
         rom = ds.api('GET', '/roms/%d' % rid)
@@ -147,11 +157,8 @@ def locate(rid):
             p = os.path.join(er.ROMS, folder, rom['fs_name'])
             if os.path.isfile(p):
                 return folder, p
-            if os.path.isdir(p):
-                exts = getattr(er, 'GAME_EXT_SWITCH', ('.nsp', '.xci'))
-                games = sorted(g for g in os.listdir(p) if g.lower().endswith(exts) and os.path.isfile(os.path.join(p, g)))
-                if games:
-                    return folder, os.path.join(p, games[0])
+            if os.path.isdir(p) and _folder_game(p):
+                return folder, _folder_game(p)
     except Exception:
         pass
     return None, None

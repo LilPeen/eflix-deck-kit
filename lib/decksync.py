@@ -770,8 +770,12 @@ FOLDER = {'switch': 'switch', 'psx': 'psx', 'snes': 'snes', 'nes': 'nes', 'n64':
           'saturn': 'saturn', 'arcade': 'arcade', 'ngp': 'ngp', 'ngpc': 'ngpc', 'sfam': 'sfc', 'famicom': 'famicom'}
 KEEP_FREE = 30e9
 ALLOW_AWAY = ECONF.get('ALLOW_AWAY', '0') == '1'   # 1 = also copy games when away from home
-WANT_PLATFORMS = ['switch']      # every game of these platforms
+# every game of these platforms (owner 2026-12-04: none any more; Switch downloads when started, like every other
+# system, and the 'My Deck' collection keeps games offline). LIBRARY_PLATFORMS=switch in decksync.conf brings it back.
+WANT_PLATFORMS = [p.strip() for p in ECONF.get('LIBRARY_PLATFORMS', '').split(',') if p.strip()]
 WANT_COLLECTIONS = ['TV']        # plus the person's own collections with these names
+KEEP_COLLECTIONS = ('my deck', 'send to deck', 'send to my deck')   # games here stay when the library lets go of them
+KEEP_DAYS = 30                   # ...and so do games played on this Deck in the last 30 days
 
 
 def at_home():
@@ -785,7 +789,8 @@ def at_home():
         return False
 
 
-def wanted():
+def wanted(keep=None):
+    """Rom ids the library copies. keep (a set) also gets the ids of the person's My Deck collection."""
     ids = set()
     plats = {p['fs_slug']: p['id'] for p in api('GET', '/platforms')}
     for slug in WANT_PLATFORMS:
@@ -800,6 +805,8 @@ def wanted():
     for c in api('GET', '/collections') or []:
         if c['name'].strip().lower() in [w.lower() for w in WANT_COLLECTIONS]:
             ids |= set(c.get('rom_ids') or [])
+        if keep is not None and c['name'].strip().lower() in KEEP_COLLECTIONS:
+            keep |= set(c.get('rom_ids') or [])
     return ids
 
 
@@ -815,7 +822,8 @@ def library():
     st = load(STATE, {})
     want_files = {}   # local path -> (rom id, file id, file name, size)
     tops = {}         # local top-level entry -> rom id (for the save index)
-    for rid in sorted(wanted()):
+    keep = set()
+    for rid in sorted(wanted(keep)):
         rom = api('GET', '/roms/%d' % rid)
         folder = FOLDER.get(rom['platform_fs_slug'])
         if not folder:
@@ -831,8 +839,17 @@ def library():
     freed = set(load(os.path.join(D, 'esde.json'), {}).get('freed', []))
     want_files = {p: v for p, v in want_files.items() if v[0] not in freed}
     mine = st.get('library', {})
-    # games taken out of the TV collection: remove only files this tool put there
+    # games taken out of the TV collection: remove only files this tool put there. Games in My Deck or played here
+    # lately are handed over instead (they stay as normal downloaded games; 'Game Over' can remove them later).
     gone = [p for p in mine if p not in want_files]
+    recent = time.time() - KEEP_DAYS * 86400
+    handed = [p for p in gone if mine[p] in keep or
+              (st.get('games', {}).get(str(mine[p]), {}).get('at') or 0) > recent]
+    for p in handed:
+        mine.pop(p, None)
+    if handed:
+        log('library: kept %d file(s) as downloaded games (My Deck / played lately)' % len(handed))
+    gone = [p for p in gone if p not in handed]
     for p in gone:
         try:
             os.remove(p); log('library: removed %s' % os.path.relpath(p, ROMS))
