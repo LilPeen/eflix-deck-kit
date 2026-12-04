@@ -803,7 +803,12 @@ def gamescope_show(pid, name='E-Flix'):
             app = subprocess.run(['xprop', '-display', ':0', '-root', 'GAMESCOPE_FOCUSED_APP'], capture_output=True,
                                  text=True, timeout=5).stdout.rsplit('=', 1)[-1].strip()
             if not app.isdigit() or app == '769':      # 769 = Steam's own UI, not a game
-                return
+                # started from the E-Flix Games site (Deck Play): Steam shows its launch screen until the game's
+                # window exists, so tag ours with this launch's own app id instead
+                gid = int(os.environ.get('SteamGameId') or 0) >> 32 or int(os.environ.get('SteamAppId') or 0)
+                if not gid:
+                    return
+                app = str(gid)
             for _ in range(20):
                 time.sleep(0.25)
                 w = subprocess.run(['xdotool', 'search', '--pid', str(pid)], capture_output=True, text=True,

@@ -215,7 +215,24 @@ def tile():
     return t
 
 
+def running():
+    """A game started from the site is still going (its 'deckplay.py run' became the emulator's shell)."""
+    try:
+        st = os.stat(NEXT + '.running')
+    except OSError:
+        return False
+    try:
+        pid = int(open(NEXT + '.running').read().strip())
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
 def play(rid, name):
+    if running() or (os.path.exists(NEXT) and time.time() - os.path.getmtime(NEXT) < 30):
+        log('play %s ignored: a game from the site is already starting/running' % rid)
+        return {'ok': True, 'already': True}
     c = command(rid)
     if not c.get('ok'):
         return c
@@ -235,6 +252,7 @@ def run_next():
     if time.time() - j.get('at', 0) > 300:
         sys.exit('queued game is stale')
     os.remove(NEXT)
+    open(NEXT + '.running', 'w').write(str(os.getpid()))     # exec keeps this pid until the game exits
     if j.get('cwd') and os.path.isdir(j['cwd']):
         os.chdir(j['cwd'])
     os.execvp('bash', ['bash', '-c', j['cmd']])
@@ -297,7 +315,13 @@ class H(BaseHTTPRequestHandler):
         if p == '/can':
             rid, _ = self._rid()
             c = command(rid) if rid else {'ok': False}
-            return self._send(200, {k: c.get(k) for k in ('ok', 'why', 'system', 'emulator', 'local')})
+            out = {k: c.get(k) for k in ('ok', 'why', 'system', 'emulator', 'local')}
+            if c.get('ok') and not c.get('local'):      # not on the Deck yet: the site asks before downloading
+                try:
+                    out['size'] = int(ds.api('GET', '/roms/%d' % rid).get('fs_size_bytes') or 0)
+                except Exception:
+                    out['size'] = 0
+            return self._send(200, out)
         self._send(404, {'ok': False})
 
     def do_POST(self):

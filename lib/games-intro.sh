@@ -7,6 +7,9 @@ V="$HOME/.local/share/eflix/art/esde/intro.webm"
 D="$HOME/.local/share/eflix/decksync-data"; LOG="$D/games-intro.log"; GAP="$D/games-intro.gap"
 LEN=8.6
 wins() { xdotool search --onlyvisible --class "Google-chrome" 2>/dev/null | sort; }
+# Fresh site scripts on every start: Cloudflare lets browsers keep them for hours, which hid Deck fixes. Only the web
+# cache goes (logins and settings stay); not while this tile's Chrome is still open.
+pgrep -f "[/]app/extra/chrome .*eflix-gamemode" >/dev/null || rm -rf "$HOME/.var/app/com.google.Chrome/cache/eflix-gamemode/Default/Cache" 2>/dev/null
 # Game Mode turns taps into mouse clicks for non-Steam tiles (first tap = hover). While this tile is in front, keep
 # gamescope's touch mode on native touch (4, what Steam's own UI uses) so the site gets real touches.
 app=$(( (${SteamGameId:-0} >> 32) & 0xFFFFFFFF )); [ "$app" = 0 ] && app=${SteamAppId:-0}
