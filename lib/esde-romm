@@ -945,31 +945,44 @@ def zenv():
 
 
 class Progress:
+    """zenity progress window. Every line zenity reads is a percentage unless it starts with '#', so the text must
+    stay on ONE line: a raw newline in it ('...\\n120 MB of 1.4 GB') was read as 120 % and --auto-close shut the
+    window after a second (2026-12-04: black screen for the whole download). Line breaks go as '\\n' escapes."""
     def __init__(self, title):
-        self.p, self.t = None, time.time()
+        self.p, self.t, self.title, self.last, self.reopened = None, time.time(), title, (0, title), 0
         if QUIET:
             return
+        self.open()
+
+    def open(self):
         try:
-            self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + title,
-                                       '--percentage=0', '--auto-close', '--width=520'],
-                                      stdin=subprocess.PIPE, text=True,
-                                      env=zenv())
+            self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + self.title,
+                                       '--percentage=%d' % self.last[0], '--auto-close', '--width=520'],
+                                      stdin=subprocess.PIPE, text=True, env=zenv())
             gamescope_show(self.p.pid, 'E-Flix Games')
+            self.t = time.time()
         except Exception:
             self.p = None
 
     def cancelled(self):
         if self.p is None or self.p.poll() is None:
             return False
-        if self.p.returncode != 1 or time.time() - self.t < 2:
-            self.p = None      # no screen for the progress window: keep downloading without it
-            return False
-        return True            # Cancel pressed
+        if self.p.returncode == 1 and time.time() - self.t >= 2:
+            return True        # Cancel pressed
+        # closed by itself (or no screen for it): open it again a few times, then download without it
+        self.p = None
+        if self.reopened < 3:
+            self.reopened += 1
+            self.open()
+            self.set(*self.last)
+        return False
 
     def set(self, pct, text):
+        self.last = (pct, text)
         if self.p and self.p.poll() is None:
             try:
-                self.p.stdin.write('%d\n# %s\n' % (pct, text)); self.p.stdin.flush()
+                one = text.replace('\\', '/').replace('\r', '').replace('\n', '\\n')
+                self.p.stdin.write('%d\n# %s\n' % (pct, one)); self.p.stdin.flush()
             except Exception:
                 pass
 
