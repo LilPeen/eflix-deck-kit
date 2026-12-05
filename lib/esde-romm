@@ -202,14 +202,17 @@ def theme():
             subprocess.run(['git', 'clone', '-q', '--depth', '1', url, os.path.join(td, name)])
     # Canvas looks for an animated GIF per colour scheme (meant to be added by hand) and logs an error without one;
     # a transparent 1x1 GIF keeps the normal wallpaper and silences it. Your own GIFs are never replaced.
+    # The frame delay MUST be non-zero: with a 0 ms delay ES-DE's GIF player loops forever on its main thread
+    # (carousel drawn once, then 100% CPU and no controller/touch input). Our old 0 ms placeholder is replaced.
     ad = os.path.join(td, 'canvas-es-de', 'wallpapers', 'animated')
     cf = os.path.join(td, 'canvas-es-de', 'colors.xml')
     if os.path.isdir(ad) and os.path.isfile(cf):
         import base64
-        gif = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')
+        bad = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')   # 0 ms delay: hangs ES-DE
+        gif = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAFkAAAALAAAAAABAAEAAAIBRAA7')   # 1 s delay
         for n in set(re.findall(r'wallpapers/animated/([\w-]+)<', open(cf).read())):
             p = os.path.join(ad, n + '.gif')
-            if not os.path.exists(p):
+            if not os.path.exists(p) or open(p, 'rb').read() == bad:
                 open(p, 'wb').write(gif)
     sf = os.path.join(ESDE, 'settings', 'es_settings.xml')
     if not os.path.exists(sf):
