@@ -97,7 +97,10 @@ P = {
     'segacd': ('segacd', 'ra', {'core': 'genesis_plus_gx'}), 'sega32x': ('sega32', 'ra', {'core': 'picodrive'}),
     'n64': ('n64', 'ra', {'core': 'mupen64plus_next'}),
     'pcengine': ('tg16', 'ra', {'core': 'mednafen_pce'}), 'atari2600': ('atari2600', 'ra', {'core': 'stella2014'}),
-    'ngp': ('ngp', 'ra', {'core': 'mednafen_ngp'}), 'ngpc': ('ngpc', 'ra', {'core': 'mednafen_ngp'}),
+    'ngp': ('neo-geo-pocket', 'ra', {'core': 'mednafen_ngp'}), 'ngpc': ('neo-geo-pocket-color', 'ra', {'core': 'mednafen_ngp'}),
+    'wonderswan': ('wonderswan', 'ra', {'core': 'mednafen_wswan'}),
+    'wonderswancolor': ('wonderswan-color', 'ra', {'core': 'mednafen_wswan'}),
+    'msx': ('msx', 'ra', {'core': 'bluemsx'}), 'msx2': ('msx2', 'ra', {'core': 'bluemsx'}),
     'nds': ('nds', 'raw', {'core': 'melonds', 'local': os.path.join(SAVES, 'melonds/saves/{stem}.sav')}),
     'psx': ('psx', 'raw', {'core': 'pcsx_rearmed', 'local': os.path.join(SAVES, 'duckstation/saves/{stem}_1.mcd')}),
     # Dreamcast (RetroArch Flycast, per-game VMU A1 = reicast_per_content_vmus "VMU A1"; 2026-12-01)
@@ -767,7 +770,9 @@ FOLDER = {'switch': 'switch', 'psx': 'psx', 'snes': 'snes', 'nes': 'nes', 'n64':
           'gbc': 'gbc', 'nds': 'nds', 'ngc': 'gc', 'wii': 'wii', 'ps2': 'ps2', 'ps3': 'ps3', 'psp': 'psp', 'wiiu': 'wiiu',
           'dc': 'dreamcast', 'genesis': 'genesis', 'sms': 'mastersystem', 'gamegear': 'gamegear', 'segacd': 'segacd',
           'sega32': 'sega32x', 'tg16': 'pcengine', 'atari2600': 'atari2600', 'n3ds': 'n3ds', 'xbox': 'xbox',
-          'saturn': 'saturn', 'arcade': 'arcade', 'ngp': 'ngp', 'ngpc': 'ngpc', 'sfam': 'sfc', 'famicom': 'famicom'}
+          'saturn': 'saturn', 'arcade': 'arcade', 'ngp': 'ngp', 'ngpc': 'ngpc', 'sfam': 'sfc', 'famicom': 'famicom',
+          'neo-geo-pocket': 'ngp', 'neo-geo-pocket-color': 'ngpc', 'wonderswan': 'wonderswan',
+          'wonderswan-color': 'wonderswancolor', 'msx': 'msx', 'msx2': 'msx2'}
 KEEP_FREE = 30e9
 ALLOW_AWAY = ECONF.get('ALLOW_AWAY', '0') == '1'   # 1 = also copy games when away from home
 # every game of these platforms (owner 2026-12-04: none any more; Switch downloads when started, like every other

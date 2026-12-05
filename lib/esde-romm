@@ -36,6 +36,9 @@ SYSTEMS = {
     'segacd': 'segacd', 'sega32': 'sega32x', 'ps2': 'ps2', 'turbografx-cd': 'pcenginecd', 'vectrex': 'vectrex',
     'dc': 'dreamcast', 'ngc': 'gc', 'psp': 'psp', 'wii': 'wii', 'zxs': 'zxspectrum', 'supergrafx': 'supergrafx',
     '3ds': 'n3ds', 'switch': 'switch', 'gamegear': 'gamegear', 'n3ds': 'n3ds', 'model2': 'model2/roms',
+    # handhelds/computers added to the library 2026-12-04 (RomM long slugs; ES-DE defaults: Beetle NeoPop, Beetle Cygne, blueMSX)
+    'neo-geo-pocket-color': 'ngpc', 'neo-geo-pocket': 'ngp', 'wonderswan-color': 'wonderswancolor',
+    'wonderswan': 'wonderswan', 'msx': 'msx', 'msx2': 'msx2',
 }
 # systems whose multi-disc games get an .m3u (GameCube/Wii: Dolphin reads .m3u and swaps discs, 2026-12-04)
 M3U_OK = {'psx', 'saturn', 'segacd', 'dreamcast', 'pcenginecd', 'ps2', 'amiga', 'c64', 'gc', 'wii'}
