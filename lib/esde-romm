@@ -251,6 +251,12 @@ def all_roms():
             items = r.get('items', []) if isinstance(r, dict) else r
             for it in items:
                 if not it.get('missing_from_fs'):      # file removed from the library: no placeholder for it
+                    src = it.get('url_cover') or ''
+                    if src:                            # where RomM got the art: changes when a game is re-matched
+                        tag = '&src=' + hashlib.md5(src.encode()).hexdigest()[:10]
+                        for k in ('path_cover_small', 'path_cover_large'):
+                            if it.get(k):
+                                it[k] += tag if '?' in it[k] else '?' + tag[1:]
                     yield folder, it
             off += 500
             if not isinstance(r, dict) or off >= (r.get('total') or 0):
@@ -489,14 +495,25 @@ def covers(todo, budget_s=2400):
         kind, _, stem = st_.rpartition('\0')
         return os.path.join(media, f.split('/')[0], kind or 'covers', stem + '.png')
 
+    src = lambda u: (re.findall(r'[?&]src=(\w+)', u) or [None])[0]
+    adopt = {}
+
     def same(old, new):
         # RomM's '?ts=' moves on every metadata scan: only covers of games on the Deck (big) follow it;
-        # a big cover already there is never swapped for the small one of the same game
+        # a big cover already there is never swapped for the small one of the same game.
+        # A small cover does follow a re-match (RomM got its art somewhere else: '&src=' changed; Sonic Adventure 2
+        # kept another game's cover on the Deck after RomM was fixed, 2026-12-04). Old records without '&src='
+        # just learn it (no mass re-download).
         if not old:
             return False
         if '/small.' in new:
-            return old.split('/cover/')[0] == new.split('/cover/')[0]
-        return old == new
+            if old.split('/cover/')[0] != new.split('/cover/')[0]:
+                return False
+            if src(old) is None and src(new):
+                adopt[old] = new
+                return True
+            return src(old) == src(new)
+        return old.split('&src=')[0] == new.split('&src=')[0] if src(old) is None else old == new
     todo = [(f, st_, u) for f, st_, u in todo
             if not same(sig.get(k(f, st_)), u) and (
                 not os.path.exists(dest_of(f, st_)) or
@@ -523,8 +540,11 @@ def covers(todo, budget_s=2400):
     got = {}
     with ThreadPoolExecutor(8) as ex:
         n = sum(ex.map(one, todo))
-    if got:
+    if got or adopt:
         sig = load(COVERSIG, {})
+        for key, v in list(sig.items()):
+            if v in adopt:
+                sig[key] = adopt[v]
         sig.update(got)
         ds.save_json(COVERSIG, sig)
     return n
