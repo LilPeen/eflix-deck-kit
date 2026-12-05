@@ -707,7 +707,10 @@ def quiet():
                 if ch: done.append('Eden')
     if closed('ES-DE', 'es-de'):
         f = HOME / 'ES-DE/settings/es_settings.xml'
-        if f.exists() and _sub(f, r'<string name="ApplicationUpdaterFrequency" value="[^"]*" />', '<string name="ApplicationUpdaterFrequency" value="never" />'): done.append('ES-DE')
+        if f.exists():
+            if 'ApplicationUpdaterFrequency' not in f.read_text():      # not set = ES-DE's default: check at every start
+                _bak(f); f.write_text(f.read_text().rstrip('\n') + '\n<string name="ApplicationUpdaterFrequency" value="never" />\n'); done.append('ES-DE')
+            elif _sub(f, r'<string name="ApplicationUpdaterFrequency" value="[^"]*" />', '<string name="ApplicationUpdaterFrequency" value="never" />'): done.append('ES-DE')
     if closed('PPSSPP'):
         for f in (HOME / '.var/app/org.ppsspp.PPSSPP').rglob('ppsspp.ini'):
             if _sub(f, r'^CheckForNewVersion = True$', 'CheckForNewVersion = False'): done.append('PPSSPP')
