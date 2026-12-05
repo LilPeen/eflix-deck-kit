@@ -126,6 +126,60 @@ def resume_defaults():
     log('resume: RetroArch now saves and reloads where you left off')
 
 
+BIOS_NAMES = {   # md5 -> the file names emulators look for (Beetle Saturn wants mpr-17933.bin / sega_101.bin)
+    '3240872c70984b6cbfda1586cab68dbe': ('mpr-17933.bin', 'saturn_bios.bin'),     # Saturn US/EU v1.00
+    '85ec9ca47d8f6807718151cbcca8b964': ('sega_101.bin',),                        # Saturn JP v1.01
+}
+
+
+def bios_names():
+    """A BIOS that is there under another name counts as missing: Daytona USA (Saturn, 2026-12-04) closed right away
+    because Beetle Saturn found no mpr-17933.bin, while the very same file sat there as saturn_bios.bin. Copy known
+    BIOS files (by checksum) to the names the default emulators expect. Never overwrites a file."""
+    bd = os.path.join(ds.EMU, 'bios')
+    if not os.path.isdir(bd):
+        return
+    found = {}
+    for d in [bd] + [os.path.join(bd, x) for x in os.listdir(bd) if os.path.isdir(os.path.join(bd, x))]:
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            try:
+                if os.path.isfile(p) and os.path.getsize(p) == 524288:
+                    found.setdefault(hashlib.md5(open(p, 'rb').read()).hexdigest(), p)
+            except OSError:
+                pass
+    for md5, names in BIOS_NAMES.items():
+        if md5 not in found:
+            continue
+        for n in names:
+            dest = os.path.join(bd, n)
+            if not os.path.exists(dest):
+                shutil.copy2(found[md5], dest)
+                log('bios: %s copied as %s (an emulator looks for that name)' % (os.path.basename(found[md5]), n))
+
+
+def duckstation_defaults():
+    """DuckStation quits without questions and picks up where you left off, like RetroArch (owner 2026-12-04: two
+    'save state?' prompts on quit, and the L3+R3 quit killed it before the second one). ConfirmPowerOff off,
+    SaveStateOnExit on; the ES-DE wrapper adds -resume when that game has a resume state. Set once."""
+    st = load(STATE, {})
+    if st.get('duck_set'):
+        return
+    p = os.path.join(HOME, '.local/share/duckstation/settings.ini')
+    if not os.path.exists(p):
+        return
+    s = open(p, encoding='utf-8', errors='replace').read()
+    for k, v in (('ConfirmPowerOff', 'false'), ('SaveStateOnExit', 'true')):
+        line = '%s = %s' % (k, v)
+        if re.search(r'(?m)^%s = ' % k, s):
+            s = re.sub(r'(?m)^%s = .*$' % k, line, s)
+        elif '[Main]' in s:
+            s = s.replace('[Main]\n', '[Main]\n' + line + '\n', 1)
+    write_if_changed(p, s)
+    st = load(STATE, {}); st['duck_set'] = time.strftime('%F'); ds.save_json(STATE, st)
+    log('duckstation: no quit prompt, saves and resumes where you left off')
+
+
 def setup():
     wd = os.path.join(E, 'esde-bin')
     os.makedirs(wd, exist_ok=True)
@@ -148,9 +202,15 @@ def setup():
                     '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
                     '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" on $$ "$@" </dev/null >/dev/null 2>&1\n'
                     '%s "$@"; rc=$?\n'
+                    '%s'
                     '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" off $$ </dev/null >/dev/null 2>&1\n'
                     '"$E/decksync" post "$@" </dev/null >/dev/null 2>&1\n'
-                    'exit $rc\n' % (name.lower(), ' '.join(real)))
+                    'exit $rc\n' % (name.lower(), ' '.join(real) if name != 'DUCKSTATION' else
+                                     '/usr/bin/python3 "$E/esde-romm" duck-pre "$@" >/dev/null 2>&1\n'
+                                     'DR=(); [ -s "${XDG_RUNTIME_DIR:-/tmp}/eflix-duck.$$" ] && DR=(-resume)\n' +
+                                     ' '.join(real) + ' "${DR[@]}"',
+                                     '/usr/bin/python3 "$E/esde-romm" duck-post "$@" </dev/null >/dev/null 2>&1\n'
+                                     if name == 'DUCKSTATION' else ''))
         os.chmod(w, 0o755)
         rules.append('    <emulator name="%s">\n        <rule type="staticpath">\n            <entry>%s</entry>\n'
                      '        </rule>\n    </emulator>\n' % (name, w))
@@ -181,10 +241,11 @@ def setup():
     s = s.replace('</systemList>', '  <!-- >>> eflix -->\n' + extra + '  <!-- <<< eflix -->\n</systemList>')
     write_if_changed(sysf, s)
     collection()                 # list + "On this Deck" tile
-    try:
-        resume_defaults()
-    except OSError:
-        pass
+    for f in (resume_defaults, duckstation_defaults, bios_names):
+        try:
+            f()
+        except OSError:
+            pass
     esde_settings_collection()   # "On this Deck" on the carousel (skipped while ES-DE is open)
     print('wrapped:', ', '.join(r.split('"')[1] for r in rules))
 
@@ -1497,6 +1558,54 @@ def free_list():
 
 
 
+DUCKMAP = os.path.join(ds.D, 'duck-resume.json')     # rom path -> its DuckStation resume state file name
+
+
+def _duck_states():
+    p = os.path.join(HOME, '.local/share/duckstation/settings.ini')
+    s = open(p, encoding='utf-8', errors='replace').read() if os.path.exists(p) else ''
+    m = re.search(r'(?m)^SaveStates = (.+)$', s)
+    d = m.group(1).strip() if m else 'savestates'
+    return d if os.path.isabs(d) else os.path.join(HOME, '.local/share/duckstation', d)
+
+
+def duck_pre(args):
+    """Before DuckStation starts (ES-DE wrapper): '-resume' only when this game has a resume state, because
+    -resume without one stops on 'The specified save state does not exist'. States are named by disc serial,
+    which only DuckStation knows, so duck_post remembers which resume file each game wrote."""
+    run = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
+    me = os.getppid()                                   # the wrapper's $$
+    rom = ds.find_rom(args)
+    f = load(DUCKMAP, {}).get(rom or '')
+    open(os.path.join(run, 'eflix-duck-t.%d' % me), 'w').write('%f' % time.time())
+    with open(os.path.join(run, 'eflix-duck.%d' % me), 'w') as o:
+        if f and os.path.isfile(os.path.join(_duck_states(), f)):
+            o.write('resume\n')
+
+
+def duck_post(args):
+    run = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
+    me = os.getppid()
+    try:
+        t0 = float(open(os.path.join(run, 'eflix-duck-t.%d' % me)).read())
+    except (OSError, ValueError):
+        t0 = time.time() - 6 * 3600
+    for x in ('eflix-duck-t.%d', 'eflix-duck.%d'):
+        try:
+            os.remove(os.path.join(run, x % me))
+        except OSError:
+            pass
+    rom, d = ds.find_rom(args), _duck_states()
+    if not rom or not os.path.isdir(d):
+        return
+    new = [(os.path.getmtime(os.path.join(d, f)), f) for f in os.listdir(d)
+           if f.endswith('_resume.sav') and os.path.getmtime(os.path.join(d, f)) >= t0 - 2]
+    if new:
+        m = load(DUCKMAP, {})
+        m[rom] = max(new)[1]
+        ds.save_json(DUCKMAP, m)
+
+
 def status():
     st = load(STATE, {})
     print(json.dumps({k: (len(v) if isinstance(v, (dict, list)) else v) for k, v in st.items()}, indent=1))
@@ -1519,6 +1628,12 @@ if __name__ == '__main__':
                     pass
                 sys.exit(3)
             sys.exit(0)
+    if cmd in ('duck-pre', 'duck-post'):        # never stop a game from starting
+        try:
+            (duck_pre if cmd == 'duck-pre' else duck_post)(sys.argv[2:])
+        except Exception as ex:
+            log('duckstation: %s' % str(ex)[:150])
+        sys.exit(0)
     if cmd in ('stubs', 'setup') and not ds.sd_ready():
         sys.exit(0)
     {'setup': setup, 'stubs': stubs, 'status': status, 'collection': collection, 'free': free,

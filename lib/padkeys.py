@@ -45,16 +45,30 @@ def children():
 
 
 def quit_game():
+    """Ask the emulator itself to close (it saves its 'where you left off' state), give it time, then the rest.
+    Signalling every process at once sent DuckStation SIGTERM twice (AppImage runtime + the app): two 'save state?'
+    prompts, and the SIGKILL 6 s later cut it off before it could save (owner 2026-12-04)."""
     procs = [p for p in children() if p != OWNER]
-    for sig, wait in ((signal.SIGTERM, 6), (signal.SIGKILL, 0)):
-        for p in reversed(procs):          # deepest (the emulator itself) first
+    parents = set()
+    for p in procs:
+        try:
+            parents.add(int(open('/proc/%d/stat' % p).read().rsplit(')', 1)[1].split()[1]))
+        except (OSError, IndexError, ValueError):
+            pass
+    leaves = [p for p in procs if p not in parents]       # the emulator (and helpers like dbus proxies)
+    first = 2 if 'ppsspp' in EMU else 12           # PPSSPP ignores SIGTERM: don't hold a black screen for it
+    for group, sig, wait in ((leaves, signal.SIGTERM, first), (procs, signal.SIGTERM, 3), (procs, signal.SIGKILL, 0)):
+        group = [p for p in group if alive(p)]
+        for p in reversed(group):
             try:
                 os.kill(p, sig)
             except OSError:
                 pass
         end = time.time() + wait
-        while time.time() < end and any(alive(p) for p in procs):
+        while time.time() < end and any(alive(p) for p in group):
             time.sleep(0.2)
+        if not any(alive(p) for p in procs):
+            return
 
 
 def key(k):
