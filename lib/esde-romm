@@ -263,11 +263,11 @@ def stub_name(folder, it):
 
 
 def existing_names(d):
-    """Top-level names already in a system folder, with and without extension."""
-    out = set()
+    """Top-level names already in a system folder, with and without extension -> the file names behind them."""
+    out = {}
     if os.path.isdir(d):
         for f in os.listdir(d):
-            out.add(f); out.add(os.path.splitext(f)[0])
+            out.setdefault(f, []).append(f); out.setdefault(os.path.splitext(f)[0], []).append(f)
     return out
 
 
@@ -591,8 +591,12 @@ def stubs():
         new = []
         for name, it in items:
             p = os.path.join(d, name)
-            real_there = (name in have or os.path.splitext(name)[0] in have or it['fs_name'] in have) and not \
-                (os.path.exists(p) and is_stub(p))
+            # the game itself is here (maybe under another extension). A placeholder with the same name does not
+            # count: another RomM entry of the same title (Command & Conquer .n64 + .zip), or this game's own old
+            # placeholder after E-Flix Games converted it (.m3u -> .chd), which would hide the game for a run.
+            same = {f for k in (name, os.path.splitext(name)[0], it['fs_name']) for f in have.get(k, ())}
+            real_there = not (name in have and is_stub(p)) and \
+                (name in have or any(not is_stub(os.path.join(d, f)) for f in same - {name}))
             if real_there:
                 for cand in {name, it['fs_name']}:
                     cp = os.path.join(d, cand)
