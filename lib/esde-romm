@@ -132,6 +132,10 @@ def resume_defaults():
 BIOS_NAMES = {   # md5 -> the file names emulators look for (Beetle Saturn wants mpr-17933.bin / sega_101.bin)
     '3240872c70984b6cbfda1586cab68dbe': ('mpr-17933.bin', 'saturn_bios.bin'),     # Saturn US/EU v1.00
     '85ec9ca47d8f6807718151cbcca8b964': ('sega_101.bin',),                        # Saturn JP v1.01
+    # Saturn JP v1.00 (EmuDeck keeps it as kronos/saturn_bios.bin). Beetle Saturn runs it as sega_101.bin; without any
+    # JP BIOS every Japan-only Saturn game failed to load and fell straight back to the game list (tested 2026-12-05).
+    # Listed after v1.01, so a real v1.01 wins.
+    'af5828fdff51384f99b3c4926be27762': ('sega_101.bin',),
 }
 
 
