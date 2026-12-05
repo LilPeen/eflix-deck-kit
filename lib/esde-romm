@@ -1451,6 +1451,8 @@ def mydeck_gate():
     except ValueError:
         night = False
     if night:
+        if fresh and (info.get('load') or 0) >= 16:          # night jobs on the server (big conversions) first
+            return False, 'night, server very busy (load %s)' % info.get('load'), info
         return True, 'night', info
     if fresh and info.get('ok'):
         return True, 'server quiet', info
