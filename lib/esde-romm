@@ -1081,6 +1081,11 @@ def gamescope_show(pid, name='E-Flix'):
 
 
 QUIET = False      # background downloads (My Deck): no windows, log only
+GATE = None        # My Deck: callable -> (ok, why); a running background download pauses when it says no
+
+
+class Paused(Exception):
+    pass
 
 
 def zenv():
@@ -1227,6 +1232,7 @@ def fetch(args):
     tok = open(ds.TOKEN).read().strip()
     pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)))
     done, t0, got, skipped = 0, time.time(), [], 0
+    gate_t = time.time()
     try:
         for f in files:
             rel = os.path.relpath(os.path.join(f['file_path'], f['file_name']), rom['fs_path'])
@@ -1266,6 +1272,11 @@ def fetch(args):
                             out.write(b); done += len(b)
                             if pr.cancelled():
                                 raise KeyboardInterrupt
+                            if GATE and time.time() - gate_t > 60:
+                                gate_t = time.time()
+                                ok, why = GATE()
+                                if not ok:
+                                    raise Paused(why)
                             el = max(0.5, time.time() - t0)
                             pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
                                 rom.get('name'), gb(done), gb(total), (done - skipped) / 1e6 / el))
@@ -1273,6 +1284,9 @@ def fetch(args):
                 os.replace(part, dest); got.append(dest)
             else:
                 got.append(part)
+    except Paused as ex:                   # streaming comes first: keep the .part, the next run resumes it
+        log('my deck: paused %s at %s of %s (%s)' % (rom.get('name'), gb(done), gb(total), ex))
+        return 3
     except KeyboardInterrupt:
         for g in got + [p for p in [locals().get('part')] if p]:
             try:
@@ -1356,7 +1370,7 @@ def mydeck():
     """Download every game in the person's 'My Deck' collection (made on the E-Flix Games site).
     Same downloader as start-to-play. Games removed with Game Over are not downloaded again unless started by
     hand. Keeps 20 GB free."""
-    global QUIET
+    global QUIET, GATE
     import fcntl
     lk = open(os.path.join(ds.D, '.mydeck.lock'), 'w')
     try:
@@ -1385,15 +1399,64 @@ def mydeck():
     todo = [(rid, p) for rid, p in where.items() if rid not in freed]
     if not todo:
         return
-    log('my deck: %d game(s) to download' % len(todo))
+    ok, why, srv = mydeck_gate()
+    hold = set(srv.get('hold') or [])
+    held = [p for rid, p in todo if rid in hold]
+    todo = [(rid, p) for rid, p in todo if rid not in hold]
+    note = '%d game(s) to download%s' % (len(todo), (', %d waiting for E-Flix Games to repack them' % len(held))
+                                         if held else '')
+    if not ok:
+        st = load(STATE, {})
+        if st.get('mydeck_wait') != why:          # log only when the reason changes (timer runs every 20 min)
+            log('my deck: %s; waiting (%s)' % (note, why))
+            st['mydeck_wait'] = why; ds.save_json(STATE, st)
+        return
+    if not todo:
+        return
+    st = load(STATE, {}); st.pop('mydeck_wait', None); ds.save_json(STATE, st)
+    log('my deck: %s (%s)' % (note, why))
     QUIET = True
-    for rid, p in sorted(todo, key=lambda x: x[1]):
+    GATE = lambda: mydeck_gate()[:2]
+    for rid, p in sorted(todo, key=lambda x: x[1]):      # one at a time
         if shutil.disk_usage(ROMS).free < 20e9:
             log('my deck: SD card almost full (20 GB kept free), stopping'); break
+        ok, why, _ = mydeck_gate()
+        if not ok:
+            log('my deck: stopping for now (%s)' % why); break
         try:
             fetch([p])
         except Exception as ex:
             log('my deck: %s: %s' % (os.path.basename(p), str(ex)[:150]))
+
+
+MYDECK_NIGHT = ds.ECONF.get('MYDECK_NIGHT', '1-7')     # local hours when My Deck may always download ('' = never)
+
+
+def mydeck_gate():
+    """Streaming comes first (owner 2026-12-04): big My Deck downloads run at night, or in the day only while
+    E-Flix Games says the server is quiet (its eflix-busy.json: no movie/TV streams, low load). -> (ok, why, info).
+    info['hold'] = games E-Flix Games is repacking right now (downloaded later)."""
+    info = {}
+    try:
+        u = base_url()[:-4] + '/assets/romm/resources/eflix-busy.json'
+        with urllib.request.urlopen(urllib.request.Request(u, headers=ds.UA), timeout=15) as r:
+            info = json.loads(r.read())
+    except Exception:
+        info = {}
+    fresh = time.time() - (info.get('at') or 0) < 900
+    try:
+        a, b = (int(x) for x in MYDECK_NIGHT.split('-'))
+        h = time.localtime().tm_hour
+        night = (a <= h < b) if a <= b else (h >= a or h < b)
+    except ValueError:
+        night = False
+    if night:
+        return True, 'night', info
+    if fresh and info.get('ok'):
+        return True, 'server quiet', info
+    if fresh:
+        return False, 'server busy: %s' % (info.get('why') or '?'), info
+    return False, 'server status unknown, night only', info
 
 
 # ---------------- free up space ----------------
