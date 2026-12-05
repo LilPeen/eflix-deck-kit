@@ -46,10 +46,14 @@ fi
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
   cp "$N/units/eflix-epic-hook.path" "$N/units/eflix-epic-hook.service" "$U/" && newunits=1 && epicunits=1
 fi
+if [ -d "$HOME/.config/EmuDeck" ] && [ ! -e "$U/eflix-emu-update.timer" ]; then   # emulator updates (2026-12): every EmuDeck Deck
+  : > "$E/emu-update.py"
+  cp "$N/units/eflix-emu-update.service" "$N/units/eflix-emu-update.timer" "$U/" && newunits=1 && emuunits=1
+fi
 if [ -e "$U/esde-romm.timer" ] && [ ! -e "$U/esde-romm-mydeck.timer" ]; then
   cp "$N/units/esde-romm-mydeck.service" "$N/units/esde-romm-mydeck.timer" "$U/" && newunits=1
 fi
-for f in launch-hook decksync-hooks.sh padkeys.py eflix-screen.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh games-intro.sh deckplay.py pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
+for f in emu-update.py launch-hook decksync-hooks.sh padkeys.py eflix-screen.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh games-intro.sh deckplay.py pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
          eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
   put "$N/lib/$f" "$E/$f" 755
 done
@@ -66,6 +70,7 @@ for f in "$N"/units/*; do [ -e "$U/$(basename "$f")" ] && ! cmp -s "$f" "$U/$(ba
 [ $units = 1 ] || [ "${newunits:-0}" = 1 ] && systemctl --user daemon-reload
 [ "${newunits:-0}" = 1 ] && [ -e "$U/esde-romm-mydeck.timer" ] && systemctl --user enable --now esde-romm-mydeck.timer >/dev/null 2>&1
 [ "${epicunits:-0}" = 1 ] && systemctl --user enable --now eflix-epic-hook.path >/dev/null 2>&1
+[ "${emuunits:-0}" = 1 ] && systemctl --user enable --now eflix-emu-update.timer >/dev/null 2>&1
 [ "${deckunit:-0}" = 1 ] && systemctl --user enable --now eflix-deckplay.service >/dev/null 2>&1
 [[ " ${changed[*]} " == *" deckplay.py "* ]] && systemctl --user restart eflix-deckplay.service >/dev/null 2>&1
 

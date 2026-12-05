@@ -1,0 +1,9 @@
+[Unit]
+Description=E-FLIX emulator updates (only while the Deck is idle; boot test + rollback)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/emu-update.py auto
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3h

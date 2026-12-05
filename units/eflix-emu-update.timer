@@ -1,0 +1,7 @@
+[Unit]
+Description=E-FLIX emulator updates: look every 30 min (the script itself waits for an idle Deck, once a week per emulator)
+[Timer]
+OnCalendar=*:07,37
+Persistent=false
+[Install]
+WantedBy=timers.target

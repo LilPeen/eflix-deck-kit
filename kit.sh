@@ -277,6 +277,17 @@ if has emudeck; then
   DONE+=("EmuDeck installer opened")
 fi
 
+# ---------- emulator updates (everyone with EmuDeck) ----------
+# Emulators + ES-DE update themselves while the Deck is idle (never at game start), with their update pop-ups off,
+# the previous version kept, a hidden boot test after each update and an automatic rollback (lib/emu-update.py).
+if has emudeck || [ -d "$HOME/.config/EmuDeck" ]; then
+  install -m755 "$K/lib/emu-update.py" "$E/emu-update.py"
+  cp "$K/units/eflix-emu-update.service" "$K/units/eflix-emu-update.timer" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now eflix-emu-update.timer >/dev/null 2>&1
+  python3 "$E/emu-update.py" quiet >/dev/null 2>&1
+  DONE+=("Emulator updates: automatic while the Deck is idle, update pop-ups off (status: python3 ~/.local/share/eflix/emu-update.py status)")
+fi
+
 # ---------- ES-DE makeover (after EmuDeck) ----------
 if has esde; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"            # wrappers call it (save sync is idle until paired)

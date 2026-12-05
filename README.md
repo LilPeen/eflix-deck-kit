@@ -56,6 +56,7 @@ You can run it again any time. Every step checks what is already there and only 
 - **Decky-Framegen:** on a game with DLSS or FSR, open ⋯ → Decky → Framegen → **Patch**, then turn on frame generation in the game's graphics menu.
 - **PS2 saves:** PCSX2 must use a *folder* memory card (Settings → Memory Cards → Create → Folder) for save sync to pick it up.
 - **Switch (Eden):** EmuDeck no longer installs a Switch emulator, so the kit adds **Eden** when you pick EmuDeck. Eden needs **your own** `prod.keys` and firmware, dumped from your own Switch (search "dump Switch keys"). The kit does not include them and nobody here will send them. In Eden: File → Open Eden Folder → put `prod.keys` in `keys/`, then Tools → Install Firmware. Switch saves sync with Eden.
+- **Emulator updates (automatic):** if you have EmuDeck, the emulators and ES-DE update themselves, never when you start a game. A timer looks every 30 minutes, but only does anything once the Deck has been awake 30+ minutes, is on the charger, and nothing (game, emulator, ES-DE, Moonlight, E-Flix Games) has been open for 45 minutes. Each emulator is checked once a week (RPCS3 once a month, because every update rebuilds its PS3 caches). Their own "new version available" pop-ups are switched off, so you never get asked. After an update it boots one of your games out of sight (muted) for 30 seconds, with your saves copied aside first and put back after. If the game doesn't start, the old version goes straight back and that version is skipped. The previous version is always kept, so going back is one command: `python3 ~/.local/share/eflix/emu-update.py rollback duckstation` (and `pin`/`unpin <name>` to hold one or let it move again, `status` to see everything). **Eden stays put** (Switch keys, firmware and mods are tested on the kit's Eden build), shadPS4 and the EmuDeck app itself update only when you do it. EmuDeck's launchers no longer pull EmuDeck's scripts at every game start (that slowed launches and hung without internet); the updater moves them forward weekly instead. Log: `~/.local/share/eflix/emu-update/emu-update.log`.
 - **Logs:** `~/eflix-kit.log`. Save sync logs to `~/.local/share/eflix/decksync-data/decksync.log`.
 
 ## Extras
@@ -78,6 +79,7 @@ Everything is plain bash and Python in this repo:
 - `lib/plugins.py`: Decky store installs
 - `lib/eoptimizer.py`: E-Optimizer (tuned table + community lookup)
 - `lib/decksync.py`: save sync
+- `lib/emu-update.py`: emulator updates (idle-only, boot test, rollback)
 
 The kit writes only to your home folder, apart from the official Decky installer, `systemctl` for Decky's own service and (Tidy up) resizing `/home/swapfile` with sudo. Steam's config files are backed up as `*.bak-eflix-<date>` before E-Optimizer writes them.
 
