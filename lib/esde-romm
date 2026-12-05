@@ -136,7 +136,12 @@ def setup():
         with open(w, 'w') as f:
             f.write('#!/bin/bash\n# E-Flix wrapper for ES-DE (esde-romm setup): fetch placeholder -> save sync -> emulator\n'
                     'E="$HOME/.local/share/eflix"\n'
-                    '/usr/bin/python3 "$E/esde-romm" fetch "$@"; [ $? = 3 ] && exit 1\n'
+                    'R="${XDG_RUNTIME_DIR:-/tmp}/eflix-renamed.$$"; rm -f "$R"\n'
+                    'EFLIX_RENAMED="$R" /usr/bin/python3 "$E/esde-romm" fetch "$@"; [ $? = 3 ] && { rm -f "$R"; exit 1; }\n'
+                    '# a game converted on E-Flix Games (cue/bin or iso -> chd/rvz): start the file under its new name\n'
+                    'if [ -s "$R" ]; then IFS=$\'\\t\' read -r old new < "$R"; a=(); for x in "$@"; do\n'
+                    '  [ "$(realpath -m -- "$x")" = "$(realpath -m -- "$old")" ] && x="$new"; a+=("$x"); done; set -- "${a[@]}"; fi\n'
+                    'rm -f "$R"\n'
                     '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
                     '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
                     '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" on $$ "$@" </dev/null >/dev/null 2>&1\n'
@@ -886,6 +891,34 @@ def error(msg):
         pass
 
 
+def follow_rename(path, folder, rom, rid):
+    """E-Flix Games may convert a disc game after its placeholder was made (2026-12-04: cue/bin -> .chd, .iso -> .chd or
+    .rvz; the name stays, only the extension/layout changes). Rename the placeholder to the game's current name first,
+    so the right file downloads under the right name. The ES-DE wrappers start the new name (EFLIX_RENAMED), Deck Play
+    finds it by name. Copies already downloaded keep working as they are (same name, so saves still match)."""
+    if '/' in folder or not rom.get('fs_name'):
+        return path
+    want = stub_name(folder, rom)
+    if not want or want == os.path.basename(path):
+        return path
+    new = os.path.join(os.path.dirname(path), want)
+    if os.path.exists(new) and not is_stub(new):
+        return path
+    with open(new, 'wb') as f:
+        f.write(open(path, 'rb').read())
+    os.remove(path)
+    st = load(STATE, {})
+    st.setdefault('renamed', {})[path] = new
+    st.setdefault('names', {}).setdefault(folder, {})[want] = rid
+    ds.save_json(STATE, st)
+    rf = os.environ.get('EFLIX_RENAMED')
+    if rf:
+        with open(rf, 'w') as f:
+            f.write(path + '\t' + new + '\n')
+    log('fetch: %s was converted on E-Flix Games, now %s' % (os.path.basename(path), want))
+    return new
+
+
 def fetch(args):
     # exit 3 = "do not start the game" (placeholder not downloaded); anything else means carry on
     path = ds.find_rom(args)
@@ -917,6 +950,7 @@ def fetch(args):
               'Connect to Wi-Fi and try again.')
         return 3
     rom = ds.api('GET', '/roms/%d' % rid)
+    path = follow_rename(path, folder, rom, rid)
     files = [f for f in rom.get('files') or []]
     total = sum(f.get('file_size_bytes') or 0 for f in files)
     if shutil.disk_usage(ROMS).free - total < 5e9:
