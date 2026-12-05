@@ -380,6 +380,67 @@ def meta_tags(it):
     return out
 
 
+GL_EMPTY = '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
+
+
+def gl_norm(s):
+    """One <gameList> root. ES-DE writes an empty list as '<gameList />'; our writers used to look only for
+    '</gameList>' and added a second root after it. ES-DE reads only the FIRST root, so every game in the second
+    one lost its name/description/details and ES-DE kept saving play stats into the first (seen 2026-12-04 in 9
+    systems). Merge all roots into the first; a game listed twice keeps the first entry's tags and gets the
+    missing ones (description, release date, ...) from the other."""
+    s = re.sub(r'<gameList\s*/>', '<gameList>\n</gameList>', s)
+    roots = list(re.finditer(r'<gameList>(.*?)</gameList>\s*', s, re.S))
+    if len(roots) < 2:
+        return s if roots else s.rstrip('\n') + '\n<gameList>\n</gameList>\n'
+    order, games, other = [], {}, []
+    for r in roots:
+        body = r.group(1)
+        for m in re.finditer(r'\s*<game>(.*?)</game>', body, re.S):
+            pm = re.search(r'<path>([^<]*)</path>', m.group(1))
+            key = pm.group(1) if pm else m.group(1)
+            if key not in games:
+                order.append(key); games[key] = m.group(1)
+                continue
+            have = games[key]
+            for tm in re.finditer(r'<(\w+)>.*?</\1>', m.group(1), re.S):
+                if '<%s>' % tm.group(1) not in have:
+                    have = have.rstrip('\n\t') + '\n\t\t' + tm.group(0) + '\n\t'
+            games[key] = have
+        rest = re.sub(r'\s*<game>.*?</game>', '', body, flags=re.S).strip()
+        if rest:
+            other.append(rest)          # folders / launchOnOtherScreen etc.: kept as they are
+    merged = '<gameList>\n' + ''.join('\t%s\n' % o for o in other) + \
+             ''.join('\t<game>%s</game>\n' % games[k] for k in order) + '</gameList>\n'
+    return s[:roots[0].start()] + merged + ''.join(
+        s[roots[i].end():roots[i + 1].start()] for i in range(len(roots) - 1)) + s[roots[-1].end():]
+
+
+def gl_read(gp):
+    return gl_norm(open(gp, encoding='utf-8', errors='replace').read()) if os.path.exists(gp) else GL_EMPTY
+
+
+def gamelists_fix():
+    """Repair gamelists that have more than one root (only while ES-DE is closed: it rewrites them)."""
+    gd = os.path.join(ESDE, 'gamelists')
+    if esde_running() or not os.path.isdir(gd):
+        return 0
+    n = 0
+    for sysname in os.listdir(gd):
+        gp = os.path.join(gd, sysname, 'gamelist.xml')
+        if not os.path.isfile(gp):
+            continue
+        s = open(gp, encoding='utf-8', errors='replace').read()
+        if len(re.findall(r'<gameList\s*/?>', s)) < 2:
+            continue
+        if not os.path.exists(gp + '.bak-eflix-roots'):
+            shutil.copy2(gp, gp + '.bak-eflix-roots')
+        open(gp + '.tmp', 'w', encoding='utf-8').write(gl_norm(s)); os.replace(gp + '.tmp', gp)
+        n += 1
+        log('gamelist: %s had more than one <gameList>, merged (games there showed no details)' % sysname)
+    return n
+
+
 def gamelist_names(folder, names):
     """Fill games' gamelist entries. names = {rel path: title or {'title', 'meta', 'save', 'card'}}.
     - title: replaces a name only when it is still the raw file name or the entry is our placeholder entry
@@ -389,8 +450,7 @@ def gamelist_names(folder, names):
     gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
     os.makedirs(gd, exist_ok=True)
     gp = os.path.join(gd, 'gamelist.xml')
-    s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
-        '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
+    s = gl_read(gp)
     ours = html.escape(CLOUD.split('(')[0], quote=False)
     esc = lambda v: html.escape(v, quote=False)
     parts, last, changed, seen = [], 0, 0, set()
@@ -442,8 +502,6 @@ def gamelist_names(folder, names):
             x += '\t\t<desc>%s</desc>\n' % esc(d.strip())
         add.append(x + '\t</game>\n')
     if add:
-        if '</gameList>' not in s:
-            s += '<gameList>\n</gameList>\n'
         s = s.replace('</gameList>', ''.join(add) + '</gameList>', 1)
     if changed or add:
         open(gp + '.tmp', 'w', encoding='utf-8').write(s); os.replace(gp + '.tmp', gp)
@@ -454,6 +512,10 @@ def saveinfo():
     """Quick pass (every 15 min with save sync): refresh the save-status line of games on the Deck. No RomM calls."""
     if esde_running():
         return
+    try:
+        gamelists_fix()
+    except Exception as ex:
+        log('gamelist: %s' % str(ex)[:150])
     saves, cards = save_lines()
     idx = ds.load(ds.STATE, {}).get('index', {})
     per = {}
@@ -490,8 +552,7 @@ def gamelist_add(folder, entries):
     gd = os.path.join(ESDE, 'gamelists', folder.split('/')[0])
     os.makedirs(gd, exist_ok=True)
     gp = os.path.join(gd, 'gamelist.xml')
-    s = open(gp, encoding='utf-8', errors='replace').read() if os.path.exists(gp) else \
-        '<?xml version="1.0"?>\n<alternativeEmulator>\n</alternativeEmulator>\n<gameList>\n</gameList>\n'
+    s = gl_read(gp)
     have = set(html.unescape(x) for x in re.findall(r'<path>([^<]*)</path>', s))
     add = []
     for rel, it in entries:
@@ -505,8 +566,6 @@ def gamelist_add(folder, entries):
             html.escape(desc, quote=False), ('\t\t<releasedate>%s</releasedate>\n' % rd) if rd else ''))
     if not add:
         return 0
-    if '</gameList>' not in s:
-        s += '<gameList>\n</gameList>\n'
     s = s.replace('</gameList>', ''.join(add) + '</gameList>', 1)
     tmp = gp + '.tmp'
     open(tmp, 'w', encoding='utf-8').write(s)
@@ -519,7 +578,7 @@ def gamelist_mark_local(folder, rels):
     gp = os.path.join(ESDE, 'gamelists', folder.split('/')[0], 'gamelist.xml')
     if not rels or not os.path.exists(gp):
         return
-    s = open(gp, encoding='utf-8', errors='replace').read()
+    s = gl_read(gp)
     pat = re.escape(html.escape(CLOUD.split('(')[0], quote=False))
     n = 0
     for rel in rels:
@@ -619,6 +678,11 @@ def stubs():
         eden_addons()
     except Exception as ex:
         log('eden: %s' % str(ex)[:150])
+    try:
+        gamelists_fix()
+        bios_names()
+    except Exception as ex:
+        log('gamelist/bios: %s' % str(ex)[:150])
     if not LIBRARY_BROWSE:
         collection(); return
     if not ds.sd_ready() or not os.path.exists(ds.TOKEN) or not ds.online(4):
