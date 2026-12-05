@@ -694,9 +694,12 @@ def stubs():
     names = {}
     folder_games = {}
     sw_new = []
+    sw_folders = set()
     for folder, it in all_roms():
         name = stub_name(folder, it)
         if not name:
+            if folder == 'switch':
+                sw_folders.add(it['fs_name'])
             gd = os.path.join(ROMS, folder, it['fs_name'])
             sp = sw_stub(gd, it) if folder == 'switch' else None
             if sp:                                               # Switch game folder not on the Deck: placeholder
@@ -734,6 +737,10 @@ def stubs():
             cover_todo.append((folder, os.path.splitext(name)[0],
                                (it.get('path_cover_large') if real else None) or it['path_cover_small']))
     made = removed = 0
+    try:
+        removed += switch_packed(per_folder.get('switch', []), sw_folders)
+    except Exception as ex:
+        log('switch: %s' % str(ex)[:150])
     real_names = folder_games
     for folder, items in per_folder.items():
         d = os.path.join(ROMS, folder)
@@ -909,6 +916,42 @@ def sw_stub(gd, it):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         write_stub(p, it['id'])
     return p
+
+
+def eden_running():
+    return subprocess.run(['pgrep', '-f', '[E]den.*AppImage|/bin/eden '], capture_output=True).returncode == 0
+
+
+def switch_packed(flat, folders):
+    """E-Flix Games turns Switch games kept as a folder (base + updates/ + dlc/) into ONE full-pack .nsp with the update
+    and DLC inside (2026-12-04). A Deck copy of the old folder would show the game twice and never get the new content:
+    remove it (E-Flix Games has the game; saves live in Eden's nand by title id and stay). The pack gets a placeholder
+    in the same run (My Deck downloads it again). flat = [(fs_name, rom)] of single-file Switch games, folders = names
+    of games still kept as a folder (never touched). Skipped while Eden runs or a download is unfinished."""
+    swd = os.path.join(ROMS, 'switch')
+    if not flat or not os.path.isdir(swd) or eden_running():
+        return 0
+    tid = lambda n: (re.findall(r'\[([0-9A-Fa-f]{16})\]', n or '') or [''])[-1].upper()
+    by_id = {it['id']: n for n, it in flat}
+    by_tid = {tid(n): n for n, it in flat if tid(n).endswith('000')}
+    old = load(STATE, {}).get('names', {}).get('switch', {})
+    n = 0
+    for g in os.listdir(swd):
+        gd = os.path.join(swd, g)
+        if g.startswith('.') or g in folders or not os.path.isdir(gd):
+            continue
+        files = [os.path.relpath(os.path.join(dp, f), gd) for dp, _, fs in os.walk(gd) for f in fs]
+        if any(f.endswith('.part') for f in files):
+            continue
+        pack = by_id.get(old.get(g)) or by_tid.get(tid(switch_base(files)))
+        if not pack:
+            continue
+        real = [f for f in files if f.lower().endswith(GAME_EXT_SWITCH) and not is_stub(os.path.join(gd, f))]
+        shutil.rmtree(gd, ignore_errors=True)
+        n += 1
+        log('switch: %s is one file on E-Flix Games now (%s): removed the old folder%s' % (
+            g, pack, ' copy (%d files, the pack downloads when started or via My Deck)' % len(real) if real else ''))
+    return n
 
 
 def esde_settings_collection():
@@ -1159,30 +1202,44 @@ def error(msg):
 
 
 def follow_rename(path, folder, rom, rid):
-    """E-Flix Games may convert a disc game after its placeholder was made (2026-12-04: cue/bin -> .chd, .iso -> .chd or
-    .rvz; the name stays, only the extension/layout changes). Rename the placeholder to the game's current name first,
-    so the right file downloads under the right name. The ES-DE wrappers start the new name (EFLIX_RENAMED), Deck Play
-    finds it by name. Copies already downloaded keep working as they are (same name, so saves still match)."""
-    if '/' in folder or not rom.get('fs_name'):
+    """E-Flix Games may convert a game after its placeholder was made (2026-12-04: cue/bin -> .chd, .iso -> .chd or
+    .rvz; Switch games kept as a folder -> one full-pack .nsp with update + DLC inside). Rename the placeholder to the
+    game's current name first, so the right file downloads under the right name. The ES-DE wrappers start the new name
+    (EFLIX_RENAMED), Deck Play finds it by name. Copies already downloaded keep working as they are (same name, so saves
+    still match; old Switch folder copies are swapped for the pack by switch_packed())."""
+    top = folder.split('/')[0]
+    swf = top == 'switch' and folder.count('/') == 1          # placeholder inside an old Switch game folder
+    if ('/' in folder and not swf) or not rom.get('fs_name'):
         return path
-    want = stub_name(folder, rom)
-    if not want or want == os.path.basename(path):
+    want = stub_name(top, rom)
+    if not want or (want == os.path.basename(path) and not swf):
         return path
-    new = os.path.join(os.path.dirname(path), want)
+    new = os.path.join(ROMS, top, want)
     if os.path.exists(new) and not is_stub(new):
         return path
     with open(new, 'wb') as f:
         f.write(open(path, 'rb').read())
     os.remove(path)
+    if swf:                                  # the old folder only held placeholders (and our lock): remove it
+        od = os.path.dirname(path)
+        for dp, _, fs in os.walk(od, topdown=False):
+            for f in fs:
+                fp = os.path.join(dp, f)
+                if is_stub(fp) or (f.startswith('.') and f.endswith('.lock')):
+                    os.remove(fp)
+            try:
+                os.rmdir(dp)
+            except OSError:
+                pass
     st = load(STATE, {})
     st.setdefault('renamed', {})[path] = new
-    st.setdefault('names', {}).setdefault(folder, {})[want] = rid
+    st.setdefault('names', {}).setdefault(top, {})[want] = rid
     ds.save_json(STATE, st)
     rf = os.environ.get('EFLIX_RENAMED')
     if rf:
         with open(rf, 'w') as f:
             f.write(path + '\t' + new + '\n')
-    log('fetch: %s was converted on E-Flix Games, now %s' % (os.path.basename(path), want))
+    log('fetch: %s was converted on E-Flix Games, now %s' % (os.path.relpath(path, ROMS), want))
     return new
 
 
@@ -1218,6 +1275,7 @@ def fetch(args):
         return 3
     rom = ds.api('GET', '/roms/%d' % rid)
     path = follow_rename(path, folder, rom, rid)
+    folder = os.path.relpath(os.path.dirname(path), ROMS)
     files = [f for f in rom.get('files') or []]
     total = sum(f.get('file_size_bytes') or 0 for f in files)
     if shutil.disk_usage(ROMS).free - total < 5e9:
