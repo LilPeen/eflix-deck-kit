@@ -125,7 +125,7 @@ fi
 # ---------- E-Flix Games save sync ----------
 if has romm; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"
-  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/eflix-screen.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"              # the launch hook asks it about not-yet-downloaded games
   install -m755 "$K/lib/perfpreset.py" "$K/lib/ra-login.py" "$K/lib/switchmods.py" "$E/"
   if [ -f "$HOME/.config/eden/qt-config.ini" ] && python3 "$E/switchmods.py"; then
@@ -280,7 +280,7 @@ fi
 # ---------- ES-DE makeover (after EmuDeck) ----------
 if has esde; then
   install -m755 "$K/lib/decksync.py" "$E/decksync"            # wrappers call it (save sync is idle until paired)
-  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/launch-hook" "$E/"
+  install -m755 "$K/lib/decksync-hooks.sh" "$K/lib/padkeys.py" "$K/lib/eflix-screen.py" "$K/lib/launch-hook" "$E/"
   install -m755 "$K/lib/esde-romm" "$E/esde-romm"
   install -m644 "$K/lib/steamjs.py" "$K/lib/steamside.py" "$E/"
   install -m755 "$K/lib/esde-free.sh" "$K/lib/esde-intro.sh" "$E/"

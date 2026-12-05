@@ -33,6 +33,7 @@ put "$N/lib/esde-romm" "$E/esde-romm" 755
 # pieces added in later versions: installed next to the feature they belong to
 [ -e "$E/steamside.py" ] && { [ -e "$E/esde-intro.sh" ] || : > "$E/esde-intro.sh"; }
 [ -e "$E/launch-hook" ] && for f in perfpreset.py ra-login.py switchmods.py; do [ -e "$E/$f" ] || : > "$E/$f"; done
+[ -e "$E/esde-romm" ] && { [ -e "$E/eflix-screen.py" ] || : > "$E/eflix-screen.py"; }   # E-Flix download screen (12-04)
 [ -e "$E/epic-login.sh" ] && { [ -e "$E/epic-saves.sh" ] || : > "$E/epic-saves.sh"; }
 if [ -e "$E/gamestile.py" ]; then          # E-Flix Games tile: intro + art arrived after the tile itself
   [ -e "$E/games-intro.sh" ] || : > "$E/games-intro.sh"
@@ -48,7 +49,7 @@ fi
 if [ -e "$U/esde-romm.timer" ] && [ ! -e "$U/esde-romm-mydeck.timer" ]; then
   cp "$N/units/esde-romm-mydeck.service" "$N/units/esde-romm-mydeck.timer" "$U/" && newunits=1
 fi
-for f in launch-hook decksync-hooks.sh padkeys.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh games-intro.sh deckplay.py pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
+for f in launch-hook decksync-hooks.sh padkeys.py eflix-screen.py deckart.py perfpreset.py ra-login.py switchmods.py esde-free.sh esde-intro.sh games-intro.sh deckplay.py pair.sh epic-login.sh epic-saves.sh rustdesk-awake.sh \
          eoptimizer.py eoptimizer.sh geproton.sh kit-update.sh; do
   put "$N/lib/$f" "$E/$f" 755
 done

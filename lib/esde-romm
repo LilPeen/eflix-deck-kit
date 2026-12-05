@@ -1108,10 +1108,12 @@ def gamescope_show(pid, name='E-Flix'):
                 app = str(gid)
             for _ in range(20):
                 time.sleep(0.25)
-                w = subprocess.run(['xdotool', 'search', '--pid', str(pid)], capture_output=True, text=True,
-                                   timeout=5).stdout.split() or \
-                    subprocess.run(['xdotool', 'search', '--name', name], capture_output=True, text=True,
-                                   timeout=5).stdout.split()
+                # only mapped windows: GTK makes a hidden 10x10 leader window first, and tagging just that one
+                # left the E-Flix download screen invisible (black screen, 2026-12-04)
+                w = subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(pid)], capture_output=True,
+                                   text=True, timeout=5).stdout.split() or \
+                    subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', name], capture_output=True,
+                                   text=True, timeout=5).stdout.split()
                 if w:
                     for x in w:
                         subprocess.run(['xprop', '-id', x, '-f', 'STEAM_GAME', '32c', '-set', 'STEAM_GAME', app],
@@ -1139,31 +1141,72 @@ def zenv():
     return e
 
 
+SCREEN = os.path.join(E, 'eflix-screen.py')     # E-Flix branded download screen (GTK); zenity is the fallback
+
+
+def screen_env():
+    e = zenv()
+    e.pop('PYTHONPATH', None)
+    return e
+
+
+def cover_for(path, folder):
+    """The game's cover as ES-DE shows it (placeholder covers included), for the download screen. Local files only."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    for c in ('covers', 'miximages', 'screenshots'):
+        for ext in ('.png', '.jpg'):
+            p = os.path.join(_media_dir(), folder.split('/')[0], c, stem + ext)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
 class Progress:
-    """zenity progress window. Every line zenity reads is a percentage unless it starts with '#', so the text must
-    stay on ONE line: a raw newline in it ('...\\n120 MB of 1.4 GB') was read as 120 % and --auto-close shut the
-    window after a second (2026-12-04: black screen for the whole download). Line breaks go as '\\n' escapes."""
-    def __init__(self, title):
-        self.p, self.t, self.title, self.last, self.reopened = None, time.time(), title, (0, title), 0
+    """Download window. First choice: eflix-screen.py (full-screen E-Flix screen with cover, bar, speed, time left,
+    B / tap to cancel; 2026-12-04). If it can't start (no GTK, crash) the old zenity box takes over.
+    zenity: every line it reads is a percentage unless it starts with '#', so the text must stay on ONE line: a raw
+    newline in it ('...\\n120 MB of 1.4 GB') was read as 120 % and --auto-close shut the window after a second
+    (2026-12-04: black screen for the whole download). Line breaks go as '\\n' escapes."""
+    def __init__(self, title, game=None):
+        self.p, self.t, self.title, self.last, self.reopened = None, time.time(), title, (0, title, None), 0
+        self.game = dict(game or {}, title=(game or {}).get('title') or title)
+        self.kind = 'screen' if os.path.isfile(SCREEN) and not os.environ.get('EFLIX_ZENITY') else 'zenity'
         if QUIET:
             return
         self.open()
 
     def open(self):
         try:
-            self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + self.title,
-                                       '--percentage=%d' % self.last[0], '--auto-close', '--width=520'],
-                                      stdin=subprocess.PIPE, text=True, env=zenv())
+            if self.kind == 'screen':
+                self.p = subprocess.Popen(['/usr/bin/python3', SCREEN, 'progress'], stdin=subprocess.PIPE, text=True,
+                                          env=screen_env(), stderr=open(os.path.join(ds.D, 'screen.log'), 'w'))
+                self.send(dict(self.game, pct=self.last[0]))
+            else:
+                self.p = subprocess.Popen(['zenity', '--progress', '--title=E-Flix Games', '--text=' + self.title,
+                                           '--percentage=%d' % self.last[0], '--auto-close', '--width=520'],
+                                          stdin=subprocess.PIPE, text=True, env=zenv())
             gamescope_show(self.p.pid, 'E-Flix Games')
             self.t = time.time()
         except Exception:
             self.p = None
 
+    def send(self, d):
+        try:
+            self.p.stdin.write(json.dumps(d) + '\n'); self.p.stdin.flush()
+        except Exception:
+            pass
+
     def cancelled(self):
         if self.p is None or self.p.poll() is None:
             return False
-        if self.p.returncode == 1 and time.time() - self.t >= 2:
-            return True        # Cancel pressed
+        if self.p.returncode == 1 and time.time() - self.t >= (1 if self.kind == 'screen' else 2):
+            return True        # Cancel pressed (B / Esc / tap on the E-Flix screen, Cancel on zenity)
+        if self.kind == 'screen':      # the E-Flix screen could not start or crashed: plain zenity from now on
+            log('fetch: download screen exited (%s), using zenity' % self.p.returncode)
+            self.kind = 'zenity'
+            self.p = None
+            self.open(); self.set(*self.last)
+            return False
         # closed by itself (or no screen for it): open it again a few times, then download without it
         self.p = None
         if self.reopened < 3:
@@ -1172,9 +1215,13 @@ class Progress:
             self.set(*self.last)
         return False
 
-    def set(self, pct, text):
-        self.last = (pct, text)
+    def set(self, pct, text, info=None):
+        """info = {'done': bytes, 'total': bytes, 'speed': bytes/s} for the E-Flix screen; text is the zenity line."""
+        self.last = (pct, text, info)
         if self.p and self.p.poll() is None:
+            if self.kind == 'screen':
+                self.send(dict(info or {'note': text.split('\n')[0]}, pct=pct))
+                return
             try:
                 one = text.replace('\\', '/').replace('\r', '').replace('\n', '\\n')
                 self.p.stdin.write('%d\n# %s\n' % (pct, one)); self.p.stdin.flush()
@@ -1184,15 +1231,27 @@ class Progress:
     def close(self):
         if self.p and self.p.poll() is None:
             try:
-                self.p.stdin.write('100\n'); self.p.stdin.close()
+                if self.kind == 'zenity':
+                    self.p.stdin.write('100\n')
+                self.p.stdin.close()
             except Exception:
                 pass
 
 
-def error(msg):
+def error(msg, title=None):
     log('fetch: ' + msg)
     if QUIET:
         return
+    if os.path.isfile(SCREEN) and not os.environ.get('EFLIX_ZENITY'):
+        try:
+            t = time.time()
+            p = subprocess.Popen(['/usr/bin/python3', SCREEN, 'error', msg, title or "Can't start this game"],
+                                 env=screen_env(), stderr=open(os.path.join(ds.D, 'screen.log'), 'w'))
+            gamescope_show(p.pid, 'E-Flix Games')
+            if p.wait(timeout=600) in (0, 1) or time.time() - t > 5:
+                return
+        except Exception:
+            pass
     try:
         p = subprocess.Popen(['zenity', '--error', '--title=E-Flix Games', '--width=460', '--text=' + msg], env=zenv())
         gamescope_show(p.pid, 'E-Flix Games')
@@ -1288,7 +1347,9 @@ def fetch(args):
         folder = 'switch'
     base = base_url()
     tok = open(ds.TOKEN).read().strip()
-    pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)))
+    pr = Progress('Downloading %s (%s)...' % (rom.get('name'), gb(total)),
+                  {'title': rom.get('name'), 'system': rom.get('platform_display_name') or rom.get('platform_name'),
+                   'cover': cover_for(path, folder), 'total': total})
     done, t0, got, skipped = 0, time.time(), [], 0
     gate_t = time.time()
     try:
@@ -1337,7 +1398,8 @@ def fetch(args):
                                     raise Paused(why)
                             el = max(0.5, time.time() - t0)
                             pr.set(min(99, done * 100 // max(1, total)), 'Downloading %s\n%s of %s  (%.0f MB/s)' % (
-                                rom.get('name'), gb(done), gb(total), (done - skipped) / 1e6 / el))
+                                rom.get('name'), gb(done), gb(total), (done - skipped) / 1e6 / el),
+                                {'done': done, 'total': total, 'speed': (done - skipped) / el})
             if sep:
                 os.replace(part, dest); got.append(dest)
             else:
