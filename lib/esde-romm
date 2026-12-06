@@ -187,6 +187,14 @@ def duckstation_defaults():
     log('duckstation: no quit prompt, saves and resumes where you left off')
 
 
+# PCSX2 cannot read an .m3u (2026-12-06): a multi-disc PS2 game (placeholder <name>.m3u) starts on its first disc; for
+# disc 2 use Change Disc -> From File in PCSX2's pause menu, which opens the folder the discs were downloaded to.
+# Save sync, the play log and perf presets still get the .m3u ("$@"), only the emulator gets the disc ("${EA[@]}").
+PCSX2_M3U = ('EA=(); for x in "$@"; do case "$x" in *.[mM]3[uU]) if [ -f "$x" ]; then\n'
+             '  d="$(sed -e \'s/\\r$//\' -e \'/^[[:space:]]*#/d\' -e \'/^[[:space:]]*$/d\' "$x" | head -n 1)"\n'
+             '  if [ -n "$d" ]; then case "$d" in /*) x="$d";; *) x="$(dirname -- "$x")/$d";; esac; fi; fi;; esac; EA+=("$x"); done\n')
+
+
 def setup():
     wd = os.path.join(E, 'esde-bin')
     os.makedirs(wd, exist_ok=True)
@@ -208,11 +216,12 @@ def setup():
                     '"$E/decksync" pre "$@" </dev/null >/dev/null 2>&1\n'
                     '/usr/bin/python3 "$E/padkeys.py" $$ %s </dev/null >/dev/null 2>&1 &\n'
                     '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" on $$ "$@" </dev/null >/dev/null 2>&1\n'
-                    '%s "$@"; rc=$?\n'
+                    '%s%s "${EA[@]}"; rc=$?\n'
                     '%s'
                     '[ -f "$E/perfpreset.py" ] && /usr/bin/python3 "$E/perfpreset.py" off $$ </dev/null >/dev/null 2>&1\n'
                     '"$E/decksync" post "$@" </dev/null >/dev/null 2>&1\n'
-                    'exit $rc\n' % (name.lower(), ' '.join(real) if name != 'DUCKSTATION' else
+                    'exit $rc\n' % (name.lower(), PCSX2_M3U if name == 'PCSX2' else 'EA=("$@")\n',
+                                     ' '.join(real) if name != 'DUCKSTATION' else
                                      '/usr/bin/python3 "$E/esde-romm" duck-pre "$@" >/dev/null 2>&1\n'
                                      'DR=(); [ -s "${XDG_RUNTIME_DIR:-/tmp}/eflix-duck.$$" ] && DR=(-resume)\n' +
                                      ' '.join(real) + ' "${DR[@]}"',
