@@ -340,13 +340,45 @@ def all_roms():
                 break
 
 
+def nested_main(rom):
+    """A game kept in a folder with one game file plus extras in sub-folders (3DS DLC .cia, PSP/Dreamcast extras;
+    RomM: has_nested_single_file, 2026-12-07): the game file's name, from the rom's own file list."""
+    top = os.path.join(rom.get('fs_path') or '', rom.get('fs_name') or '')
+    games = [f for f in rom.get('files') or [] if f.get('file_path') == top and f.get('category') in (None, 'game')]
+    if not games:
+        return None
+    return max(games, key=lambda f: f.get('file_size_bytes') or 0)['file_name']
+
+
+def nested_names(items):
+    """nested_main() for RomM listing items (the listing has no file lists): one /roms/<id> call per game, cached by
+    RomM's updated_at in nested.json."""
+    cf = os.path.join(ds.D, 'nested.json')
+    c = load(cf, {})
+    out, dirty = {}, False
+    for it in items:
+        k, ver = str(it['id']), it.get('updated_at') or ''
+        if k not in c or c[k][0] != ver:
+            try:
+                c[k] = [ver, nested_main(ds.api('GET', '/roms/%d' % it['id']))]; dirty = True
+            except Exception as ex:
+                log('nested %s: %s' % (k, str(ex)[:100])); continue
+        if c[k][1]:
+            out[it['id']] = c[k][1]
+    if dirty:
+        with open(cf + '.tmp', 'w') as f:
+            json.dump(c, f)
+        os.replace(cf + '.tmp', cf)
+    return out
+
+
 def stub_name(folder, it):
     """Local file name for this game, or None when it cannot be a placeholder."""
     fn = it['fs_name']
     if it.get('has_multiple_files'):
         return (fn + '.m3u') if folder in M3U_OK else None
     if it.get('has_nested_single_file'):
-        return None
+        return None if folder == 'switch' else (it.get('_main') or nested_main(it))
     return fn
 
 
@@ -711,7 +743,14 @@ def stubs():
     folder_games = {}
     sw_new = []
     sw_folders = set()
-    for folder, it in all_roms():
+    listing = list(all_roms())
+    try:
+        mains = nested_names([it for f, it in listing if it.get('has_nested_single_file') and f != 'switch'])
+    except Exception as ex:
+        log('nested: %s' % str(ex)[:150]); mains = {}
+    for folder, it in listing:
+        if it['id'] in mains:
+            it['_main'] = mains[it['id']]
         name = stub_name(folder, it)
         if not name:
             if folder == 'switch':
@@ -1352,6 +1391,8 @@ def fetch(args):
     path = follow_rename(path, folder, rom, rid)
     folder = os.path.relpath(os.path.dirname(path), ROMS)
     files = [f for f in rom.get('files') or []]
+    if rom.get('has_nested_single_file') and folder.split('/')[0] != 'switch':     # only the game file, not its extras
+        files = [f for f in files if f.get('file_name') == nested_main(rom)]
     total = sum(f.get('file_size_bytes') or 0 for f in files)
     if shutil.disk_usage(ROMS).free - total < 5e9:
         error('Not enough space on the SD card for %s (%s).' % (rom.get('name'), gb(total)))
