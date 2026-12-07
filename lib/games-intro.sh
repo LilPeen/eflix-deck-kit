@@ -7,6 +7,18 @@ V="$HOME/.local/share/eflix/art/esde/intro.webm"
 D="$HOME/.local/share/eflix/decksync-data"; LOG="$D/games-intro.log"; GAP="$D/games-intro.gap"
 LEN=8.6
 wins() { xdotool search --onlyvisible --class "Google-chrome" 2>/dev/null | sort; }
+# Optional direct route: GAMES_RESOLVE=<address> [<address>...] in ~/.config/eflix/decksync.conf sends the site's own
+# host name straight to the first address that answers HTTPS for it with a valid certificate (e.g. a private VPN
+# address of the server), skipping public DNS and any CDN in between; none answers = normal DNS, nothing breaks.
+R=$(sed -n 's/^GAMES_RESOLVE=//p' "$HOME/.config/eflix/decksync.conf" 2>/dev/null | tail -1 | tr -d '"'"'")
+if [ -n "$R" ]; then
+  h=$(printf '%s\n' "$@" | sed -n 's#^https\?://\([^/:?]*\).*#\1#p' | tail -1)
+  for a in $R; do
+    [ -n "$h" ] || break
+    c=$(curl -s -o /dev/null -m 2 -w '%{http_code}' --resolve "$h:443:$a" "https://$h/" 2>/dev/null)
+    if [ -n "$c" ] && [ "$c" != 000 ]; then set -- "$@" "--host-resolver-rules=MAP $h $a"; break; fi
+  done
+fi
 # Fresh site scripts on every start: Cloudflare lets browsers keep them for hours, which hid Deck fixes. Only the web
 # cache goes (logins and settings stay); not while this tile's Chrome is still open.
 pgrep -f "[/]app/extra/chrome .*eflix-gamemode" >/dev/null || rm -rf "$HOME/.var/app/com.google.Chrome/cache/eflix-gamemode/Default/Cache" 2>/dev/null
