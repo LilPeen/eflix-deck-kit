@@ -127,6 +127,18 @@ class Dev:
     def exists(self, p):
         return self.sh('[ -e %s ] && echo y' % self.q(p)).strip() == 'y'
 
+    def real(self, p):
+        """There and not an E-Vault / E-Mirror placeholder (a tiny file starting with #EFLIX-ROMM-PLACEHOLDER)."""
+        q = self.q(p)
+        return self.sh('[ -e %s ] || exit; [ -f %s ] && [ $(stat -c %%s %s) -lt 4096 ] && [ "$(head -c 23 %s)" = "#EFLIX-ROMM-PLACEHOLDER" ] '
+                       '&& echo stub || echo y' % (q, q, q, q)).strip() == 'y'
+
+    def roms(self):
+        """ES-DE's ROM folder: its ROMDirectory setting (E-Vault puts it on the SD card), else /sdcard/ROMs."""
+        x = (self.read(ESDE + '/settings/es_settings.xml') or b'').decode('utf-8', 'replace')
+        m = re.search(r'<string name="ROMDirectory" value="([^"]+)"', x)
+        return m.group(1).rstrip('/') if m else SD + '/ROMs'
+
     def read(self, p):
         r = self.run('exec-out', 'cat ' + self.q(p))
         return r.stdout if r.returncode == 0 and not self.sh('[ -f %s ] || echo n' % self.q(p)).strip() else None
@@ -368,9 +380,9 @@ def copy_game(rm, d, a, rom, st):
     multi = bool(rom.get('has_multiple_files'))
     rel = (fs + '.m3u') if multi and folder in M['M3U_OK'] else fs
     have = st.setdefault('games', {}).get(str(rom['id']))
-    if have and d.exists('%s/%s/%s' % (ROMS, folder, have['rel'])):
+    if have and d.real('%s/%s/%s' % (ROMS, folder, have['rel'])):
         return folder, have['rel']
-    if d.exists('%s/%s/%s' % (ROMS, folder, fs)) and not multi:
+    if d.real('%s/%s/%s' % (ROMS, folder, fs)) and not multi:
         st['games'][str(rom['id'])] = {'sys': folder, 'rel': fs, 'slug': rom.get('platform_slug')}
         return folder, fs
     size = rom.get('fs_size_bytes') or 0
@@ -679,6 +691,10 @@ def run(a):
     if 'device' not in d.run('get-state').stdout.decode():
         sys.exit('adb can\'t reach %s (%s): turn on Wireless debugging / connect it first' % (a.device, serial))
     rm = Romm(conf, a.device)
+    global ROMS
+    ROMS = d.roms()                       # E-Vault may have moved ES-DE's ROM folder to the SD card
+    if ROMS != SD + '/ROMs':
+        log(a.device, 'ES-DE\'s ROM folder is %s' % ROMS)
     stf = os.path.join(DATA, a.device, 'state.json')
     st = load(stf, {})
     if not d.installed('org.es_de.frontend'):
@@ -774,6 +790,7 @@ def status(a):
             for pkg in ('org.es_de.frontend', RA_PKG):
                 print('%s installed: %s' % (pkg, d.installed(pkg)))
             print('ES-DE first start done:', d.exists(ESDE + '/settings/es_settings.xml'))
+            print('ES-DE ROM folder:', d.roms())
             print('free space:', gb(d.free()))
         else:
             print('device not reachable over adb')

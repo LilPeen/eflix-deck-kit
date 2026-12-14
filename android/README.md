@@ -1,19 +1,28 @@
 # ES-DE + E-Flix Games on Android, without E-Mirror (standalone)
 
-This is the **standalone version**: ES-DE on an Android tablet or phone, kept in step with E-Flix Games (RomM) from a
-computer over adb. It uses the same maps as the Steam Deck kit (systems, BIOS names, save tags), so the Deck, the
-TV, the browser and the device share one save per game.
+**Preferred: the E-Vault app** (LilPeen/e-vault). Install it on the tablet or phone, sign in once, press Set up: the
+whole E-Flix Games library shows in ES-DE, a game downloads when you start it (to the SD card by default), saves sync
+before, during and after each game and every 6 hours on Wi-Fi, and "Remove" frees a game's space again. It works like
+the Steam Deck kit and like E-Mirror on the phone, with the same maps. Its guide: `README.md` in LilPeen/e-vault.
 
-Using **E-Mirror** on the phone? Use the phone/car version instead (guide `ESDE-PHONE.md` in the E-Mirror repo,
-LilPeen/vivi). It does more: every game shows in ES-DE and downloads when you start it.
+**Fallback: this computer tool** (`esde-android.py`, below), for a device where you can't or don't want to install
+E-Vault. It brings the device in step over adb every time you run it.
 
-| | Phone/car version (E-Mirror) | Standalone version (this) |
-| --- | --- | --- |
-| Whole library in ES-DE | Yes, downloads when you start a game | No: only the games you send to the device |
-| How games get there | Start one in ES-DE | Add it to the RomM collection **My Tablet**, then run the tool |
-| Save sync (RetroArch) | When a game starts and when it saves, plus every 6 h | Every time the tool runs |
-| Switch / Wii U | Opens the E-Flix stream | Not copied (stream them from the E-Flix Games site) |
-| Needs | E-Mirror on the device | A computer with adb that can reach the device |
+Using **E-Mirror** on the phone? It has the same thing built in (guide `ESDE-PHONE.md` in the E-Mirror repo,
+LilPeen/vivi).
+
+| | E-Vault app (preferred) | E-Mirror (phone/car) | This adb tool (fallback) |
+| --- | --- | --- | --- |
+| Whole library in ES-DE | Yes, downloads when you start a game | Yes, downloads when you start a game | No: only the games you send to the device |
+| How games get there | Start one in ES-DE | Start one in ES-DE | Add it to the RomM collection **My Tablet**, then run the tool |
+| Where | SD card (default) or the device | The phone | ES-DE's ROM folder |
+| Save sync (RetroArch) | Before/while/after each game, plus every 6 h | When a game starts and when it saves, plus every 6 h | Every time the tool runs |
+| Switch / Wii U | Downloads (with an emulator, e.g. Eden) or the E-Flix stream | Opens the E-Flix stream | Copied like other games (Eden) |
+| Free space | Remove in the app (back to a placeholder) | Remove downloaded games | Delete by hand |
+| Needs | The app on the device | E-Mirror on the device | A computer with adb that can reach the device |
+
+The tool and E-Vault can be used on the same device: the tool follows ES-DE's ROM folder (E-Vault moves it to the SD
+card) and replaces E-Vault's placeholders with the real game.
 
 ## What you need
 
@@ -84,7 +93,7 @@ on-screen pad only while no controller is connected, Eden hides its buttons on c
 
 ## What it changes on the device
 
-- `/sdcard/ROMs/<system>/`: the games (never deletes anything there).
+- ES-DE's ROM folder `<ROMs>/<system>/` (`/sdcard/ROMs`, or the SD card's ROMs folder when E-Vault set ES-DE to it): the games (never deletes anything there; an E-Vault placeholder is replaced by the real game).
 - `/sdcard/ES-DE/gamelists/<system>/gamelist.xml`, `downloaded_media/`, `collections/custom-On this Tablet.cfg`,
   and the `CollectionSystemsCustom` line in `es_settings.xml`. The first change to each file keeps a `.bak-eflix` copy.
 - `/sdcard/RetroArch/system/`: BIOS files from E-Flix Games that were missing, plus the names cores look for
