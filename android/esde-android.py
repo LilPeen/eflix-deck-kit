@@ -83,6 +83,21 @@ def kit_maps():
 M = kit_maps()
 
 
+class _SameHostAuth(urllib.request.HTTPRedirectHandler):
+    """urllib copies every header (the RomM token too) onto a redirect, even to another host: keep it same-origin only."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            a, b = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(new.full_url)
+            if (a.scheme, a.netloc.lower()) != (b.scheme, b.netloc.lower()):
+                for k in [k for k in new.headers if k.lower() == 'authorization']:
+                    del new.headers[k]
+        return new
+
+
+OPENER = urllib.request.build_opener(_SameHostAuth)
+
+
 def log(dev, msg):
     line = '%s %s' % (time.strftime('%F %T'), msg)
     print(line, flush=True)
@@ -135,9 +150,7 @@ class Dev:
 
     def roms(self):
         """ES-DE's ROM folder: its ROMDirectory setting (E-Vault puts it on the SD card), else /sdcard/ROMs."""
-        x = (self.read(ESDE + '/settings/es_settings.xml') or b'').decode('utf-8', 'replace')
-        m = re.search(r'<string name="ROMDirectory" value="([^"]+)"', x)
-        return m.group(1).rstrip('/') if m else SD + '/ROMs'
+        return rom_dir((self.read(ESDE + '/settings/es_settings.xml') or b'').decode('utf-8', 'replace'))
 
     def read(self, p):
         r = self.run('exec-out', 'cat ' + self.q(p))
@@ -159,17 +172,38 @@ class Dev:
             os.unlink(f.name)
 
     def push_path(self, local, remote):
+        """Copy a file or folder to `remote` via `remote`.eflix-part, so a cut-off copy never looks like a finished
+        game (or turns a placeholder into a broken one). A folder that is already there gets the files merged in
+        (adb push into an existing folder would nest it: Game/Game/...); a placeholder file in the way is replaced."""
         if self.dry:
             log(self.name, 'dry-run: would copy %s to %s' % (os.path.basename(local), remote))
             return
-        self.sh('mkdir -p %s' % self.q(os.path.dirname(remote)))
-        r = self.run('push', local, remote, timeout=7200)
+        part, R = self.q(remote + '.eflix-part'), self.q(remote)
+        self.sh('mkdir -p %s; rm -rf %s' % (self.q(os.path.dirname(remote)), part))
+        r = self.run('push', local, remote + '.eflix-part', timeout=7200)
         if r.returncode != 0:
+            self.sh('rm -rf %s' % part)
             raise RuntimeError('push failed: ' + r.stderr.decode(errors='replace')[-200:])
+        if os.path.isdir(local) and self.exists(remote) and not self.isdir(remote) and not self.real(remote):
+            self.sh('rm -f %s' % R)                     # an E-Vault placeholder where the folder goes
+        out = self.sh('if [ -d %s ] && [ -d %s ]; then cp -a %s/. %s/ && rm -rf %s && echo ok; '
+                      'elif [ ! -d %s ]; then mv -f %s %s && echo ok; fi' % (R, part, part, R, part, R, part, R))
+        if out.strip() != 'ok':
+            raise RuntimeError('copied, but could not move it into place (left as %s.eflix-part)' % os.path.basename(remote))
 
-    def free(self):
+    def isdir(self, p):
+        return self.sh('[ -d %s ] && echo y' % self.q(p)).strip() == 'y'
+
+    def mtime(self, p):
         try:
-            return int(self.sh("df -k /sdcard | tail -1 | awk '{print $4}'").strip()) * 1024
+            return int(self.sh('stat -c %%Y %s' % self.q(p)).strip() or 0)
+        except ValueError:
+            return 0
+
+    def free(self, path=SD):
+        """Free bytes where `path` lives (ES-DE's ROM folder may be on the SD card, not /sdcard)."""
+        try:
+            return int(self.sh("(df -k %s 2>/dev/null || df -k /sdcard) | tail -1 | awk '{print $4}'" % self.q(path)).strip()) * 1024
         except ValueError:
             return 0
 
@@ -205,14 +239,14 @@ class Romm:
                              'application/octet-stream\r\n\r\n' % (b, n, fn)).encode() + c + b'\r\n'
                             for n, (fn, c) in form.items()) + ('--%s--\r\n' % b).encode()
             h['Content-Type'] = 'multipart/form-data; boundary=' + b
-        r = urllib.request.urlopen(urllib.request.Request(self.url + path, data=data, method=method, headers=h), timeout=timeout)
+        r = OPENER.open(urllib.request.Request(self.url + path, data=data, method=method, headers=h), timeout=timeout)
         out = r.read()
         return out if raw else (json.loads(out) if out else None)
 
     def download(self, path, dest, total, progress=True):
         req = urllib.request.Request(self.url + path, headers=dict(UA, Authorization='Bearer ' + self.token()))
         done, t0 = 0, time.time()
-        with urllib.request.urlopen(req, timeout=120) as r, open(dest, 'wb') as f:
+        with OPENER.open(req, timeout=120) as r, open(dest, 'wb') as f:
             while True:
                 b = r.read(4 << 20)
                 if not b:
@@ -234,6 +268,54 @@ def ts(s):
         return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
     except (ValueError, AttributeError, TypeError):
         return 0.0
+
+
+def rom_dir(settings_xml):
+    """ES-DE's ROMDirectory setting (an XML attribute, so &amp; etc. are escaped), else /sdcard/ROMs."""
+    m = re.search(r'<string name="ROMDirectory" value="([^"]+)"', settings_xml or '')
+    v = html.unescape(m.group(1)).strip().rstrip('/') if m else ''
+    return v or SD + '/ROMs'
+
+
+def coll_setting(x, coll):
+    """es_settings.xml with custom collection `coll` switched on (CollectionSystemsCustom), or None if it already is."""
+    m = re.search(r'<string name="CollectionSystemsCustom" value="([^"]*)" />', x)
+    names = [html.unescape(n) for n in (m.group(1).split(',') if m else []) if n]
+    if coll in names:
+        return None
+    names.insert(0, coll)
+    tag = '<string name="CollectionSystemsCustom" value="%s" />' % html.escape(','.join(names), quote=True)
+    if m:
+        return x.replace(m.group(0), tag, 1)
+    return x.replace('</config>', tag + '\n</config>') if '</config>' in x else x + tag + '\n'
+
+
+def pick_saves(tree, local_name, core):
+    """The device's save files for one game: same name, in this core's RetroArch folder or the saves root, never in
+    another core's folder (Tetris.srm of the Game Boy is not Tetris.srm of the NES)."""
+    others = {v for k, v in CORE_DIR.items() if k != core and v != CORE_DIR.get(core)}
+    out = []
+    for p in tree:
+        p = p.strip()
+        if os.path.basename(p) != local_name:
+            continue
+        parent = os.path.dirname(p).rstrip('/')
+        if parent != RA_SAVES.rstrip('/') and os.path.basename(parent) in others:
+            continue
+        out.append(p)
+    return out
+
+
+def ra_settings(s, resume_done):
+    """retroarch.cfg text with the kit's keys set (and once, the auto save/load state keys)."""
+    keys = [('input_quit_gamepad_combo', '4'), ('quit_press_twice', 'false'), ('input_menu_toggle_gamepad_combo', '2'),
+            ('input_overlay_hide_when_gamepad_connected', 'true')]
+    if not resume_done:
+        keys += [('savestate_auto_save', 'true'), ('savestate_auto_load', 'true')]
+    for k, v in keys:
+        line = '%s = "%s"' % (k, v)
+        s = re.sub(r'(?m)^%s = .*$' % k, lambda _m: line, s) if re.search(r'(?m)^%s = ' % k, s) else s.rstrip('\n') + '\n' + line + '\n'
+    return s
 
 
 # ---------------- pair ----------------
@@ -261,6 +343,8 @@ def pair(a):
             if e.code in (400, 428, 429):
                 continue
             raise
+        except (urllib.error.URLError, OSError):
+            continue                                   # network blip while waiting for approval: keep polling
         tok = t.get('access_token') or t.get('token') or t.get('raw_token')
         if not tok:
             continue
@@ -313,7 +397,7 @@ def gamelist_merge(s, games):
     the save line at the top of the description. Everything ES-DE (or you) wrote stays."""
     s = gl_norm(s)
     seen, parts, last, changed = set(), [], 0, 0
-    for m in re.finditer(r'<game>(.*?)</game>', s, re.S):
+    for m in re.finditer(r'<game(?:\s[^>]*)?>(.*?)</game>', s, re.S):
         body0 = body = m.group(1)
         pm = re.search(r'<path>\./([^<]*)</path>', body)
         rel = html.unescape(pm.group(1)) if pm else None
@@ -385,6 +469,9 @@ def copy_game(rm, d, a, rom, st):
     if d.real('%s/%s/%s' % (ROMS, folder, fs)) and not multi:
         st['games'][str(rom['id'])] = {'sys': folder, 'rel': fs, 'slug': rom.get('platform_slug')}
         return folder, fs
+    if multi and d.real('%s/%s/%s' % (ROMS, folder, rel)) and (rel == fs or d.isdir('%s/%s/%s' % (ROMS, folder, fs))):
+        st['games'][str(rom['id'])] = {'sys': folder, 'rel': rel, 'slug': rom.get('platform_slug')}
+        return folder, rel                 # already there (state was lost): don't download it again
     size = rom.get('fs_size_bytes') or 0
     if size > BIG and not a.big_ok:
         if not sys.stdin.isatty():
@@ -392,7 +479,7 @@ def copy_game(rm, d, a, rom, st):
             return None
         if input('%s is %s. Copy it to the %s? [y/N] ' % (rom.get('name'), gb(size), d.name)).strip().lower() != 'y':
             return None
-    if d.free() - size < 3e9:
+    if d.free(ROMS) - size < 3e9:
         log(d.name, 'skip %s: not enough free space on the device (%s)' % (rom.get('name'), gb(size)))
         return None
     log(d.name, 'copying %s (%s) to %s' % (rom.get('name'), gb(size), folder))
@@ -437,7 +524,7 @@ def media(rm, d, folder, rel, rom):
             continue
         try:
             u = rm.url[:-4] + path.split('?')[0] if rm.url.endswith('/api') else rm.url + path.split('?')[0]
-            b = urllib.request.urlopen(urllib.request.Request(urllib.parse.quote(u, safe=':/'),
+            b = OPENER.open(urllib.request.Request(urllib.parse.quote(u, safe=':/%'),
                                                               headers=dict(UA, Authorization='Bearer ' + rm.token())), timeout=30).read()
             ext = '.jpg' if b[:3] == b'\xff\xd8\xff' else '.png' if b[:4] == b'\x89PNG' else None
             if ext:
@@ -452,27 +539,21 @@ def retroarch(d, st):
     raw = d.read(RA_CFG)
     if raw is None:
         return 'RetroArch has no config yet: open it once'
-    s = raw.decode('utf-8', 'replace')
-    keys = [('input_quit_gamepad_combo', '4'), ('quit_press_twice', 'false'), ('input_menu_toggle_gamepad_combo', '2'),
-            ('input_overlay_hide_when_gamepad_connected', 'true')]
-    if not st.get('resume_set'):
-        keys += [('savestate_auto_save', 'true'), ('savestate_auto_load', 'true')]
-    for k, v in keys:
-        line = '%s = "%s"' % (k, v)
-        s = re.sub(r'(?m)^%s = .*$' % k, line, s) if re.search(r'(?m)^%s = ' % k, s) else s.rstrip('\n') + '\n' + line + '\n'
-    st['resume_set'] = st.get('resume_set') or time.strftime('%F')
+    s = ra_settings(raw.decode('utf-8', 'replace'), st.get('resume_set'))
     fo = (d.read(FLYCAST_OPT) or b'').decode('utf-8', 'replace')
     want = 'reicast_per_content_vmus = "VMU A1"'
     if want not in fo:       # Deck kit.sh: one memory card per Dreamcast game, so its save can sync
         fo = re.sub(r'(?m)^reicast_per_content_vmus = .*$', want, fo) if 'reicast_per_content_vmus' in fo else fo.rstrip('\n') + ('\n' if fo.strip() else '') + want + '\n'
         d.write(FLYCAST_OPT, fo.encode(), 'Flycast per-game memory card')
     if s.encode() == raw:
+        st['resume_set'] = st.get('resume_set') or time.strftime('%F')
         return 'RetroArch settings already set'
     if d.running(RA_PKG):
-        return 'RetroArch is open: settings next time'
+        return 'RetroArch is open: settings next time'      # resume keys not marked done: they go in next time
     if not d.exists(RA_CFG + '.bak-eflix') and not d.dry:
         d.sh('cp -p %s %s' % (d.q(RA_CFG), d.q(RA_CFG + '.bak-eflix')))
     d.write(RA_CFG, s.encode(), 'RetroArch settings')
+    st['resume_set'] = st.get('resume_set') or time.strftime('%F')
     return 'RetroArch settings set (backup retroarch.cfg.bak-eflix)'
 
 
@@ -545,8 +626,8 @@ def save_sync(rm, d, st, conf):
             if not ser:
                 continue
             local_name = ser + '.A1.bin'
-        cands = [p for p in tree if os.path.basename(p) == local_name]
-        local = max(cands, key=lambda p: int(d.sh('stat -c %%Y %s' % d.q(p)).strip() or 0)) if cands else None
+        cands = pick_saves(tree, local_name, core)
+        local = max(cands, key=d.mtime) if cands else None
         lb = d.read(local) if local else None
         lh = hashlib.md5(lb).hexdigest() if lb else None
         rec = st.setdefault('saves', {}).setdefault(rid, {})
@@ -559,7 +640,7 @@ def save_sync(rm, d, st, conf):
         s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
         local_changed = lh is not None and lh != rec.get('local')
         remote_changed = s is not None and s['id'] != rec.get('remote')
-        pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > int(d.sh('stat -c %%Y %s' % d.q(local)).strip() or 0))
+        pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > d.mtime(local))
         if pull:
             data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
             dest = local or '%s/%s/%s' % (RA_SAVES, CORE_DIR.get(core, ''), local_name)
@@ -597,7 +678,12 @@ def theme(d, st):
             urllib.request.urlretrieve('https://codeload.github.com/Siddy212/canvas-es-de/zip/' + CANVAS_COMMIT, cache + '.part')
             os.replace(cache + '.part', cache)
         with tempfile.TemporaryDirectory(prefix='canvas-') as tmp:
-            with zipfile.ZipFile(cache) as z:
+            try:
+                z = zipfile.ZipFile(cache)
+            except zipfile.BadZipFile:
+                os.unlink(cache)                       # broken download: fetch it again next run
+                raise
+            with z:
                 root = os.path.realpath(tmp) + os.sep
                 if any(not os.path.realpath(os.path.join(tmp, n)).startswith(root) for n in z.namelist()):
                     raise RuntimeError('bad zip entry')
@@ -724,7 +810,10 @@ def run(a):
         log(a.device, 'touch: ' + touch(d, st))
     except Exception as ex:
         log(a.device, 'touch: %s' % str(ex)[:200])
-    log(a.device, retroarch(d, st))
+    try:
+        log(a.device, retroarch(d, st))
+    except Exception as ex:
+        log(a.device, 'RetroArch: %s' % str(ex)[:200])
     try:
         log(a.device, bios(rm, d, plats))
     except Exception as ex:
@@ -762,13 +851,8 @@ def run(a):
             d.write(cf, ''.join(x + '\n' for x in allc).encode(), 'collection')
             sp = ESDE + '/settings/es_settings.xml'
             x = (d.read(sp) or b'').decode('utf-8', 'replace')
-            m = re.search(r'<string name="CollectionSystemsCustom" value="([^"]*)" />', x)
-            names = [n for n in (m.group(1).split(',') if m else []) if n]
-            if coll not in names:
-                names.insert(0, coll)
-                y = x.replace(m.group(0), '<string name="CollectionSystemsCustom" value="%s" />' % ','.join(names)) if m else \
-                    x.replace('</config>', '<string name="CollectionSystemsCustom" value="%s" />\n</config>' % coll) if '</config>' in x else \
-                    x + '<string name="CollectionSystemsCustom" value="%s" />\n' % coll
+            y = coll_setting(x, coll)
+            if y is not None:
                 if not d.exists(sp + '.bak-eflix'):
                     d.write(sp + '.bak-eflix', x.encode())
                 d.write(sp, y.encode(), 'ES-DE collection setting')
