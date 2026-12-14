@@ -75,6 +75,11 @@ ES-DE to see it. Undo: ES-DE's menu › UI settings › Theme, or copy `es_setti
   seconds in, the stock graphics driver crashed. Eden › Settings › GPU Driver Manager › fetch the newest
   **Mr. Purple Turnip** (Eden's recommended driver) and select it. Fixed Mario Kart 8 on the Tab S9 (2026-12-14).
 
+**Touch controls:** ES-DE's own touch buttons stay on and fade after 4 seconds (ES-DE's default is 6), so with a
+controller they are out of the way; tap the screen to bring them back. Controllers always work. To turn them off: ES-DE
+menu › Input device settings › Enable touch overlay (only with a controller connected). In games, RetroArch shows its
+on-screen pad only while no controller is connected, Eden hides its buttons on controller input.
+
 `python3 android/esde-android.py status --device tablet` shows what is installed, free space and the last run.
 
 ## What it changes on the device

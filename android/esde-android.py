@@ -643,6 +643,33 @@ def theme(d, st):
     return ', '.join(out)
 
 
+def touch(d, st):
+    """ES-DE's touch overlay (virtual buttons, ES-DE ANDROID.md): kept on and faded after 4 s instead of the default 6,
+    only while it still has the default and this tool never set it. A tap brings it back; controllers are unaffected."""
+    sf = ESDE + '/settings/es_settings.xml'
+    x = (d.read(sf) or b'').decode('utf-8', 'replace')
+    if not x:
+        return 'ES-DE settings missing'
+    if d.running('org.es_de.frontend'):
+        return 'ES-DE is open: touch settings next time'
+    y = x
+    put = lambda s, tag: s.replace('</config>', tag + '\n</config>') if '</config>' in s else s.rstrip() + '\n' + tag + '\n'
+    if 'name="InputTouchOverlay"' not in y:
+        y = put(y, '<bool name="InputTouchOverlay" value="true" />')
+    if not st.get('touch_set'):
+        if 'name="InputTouchOverlayFadeTime"' not in y:
+            y = put(y, '<int name="InputTouchOverlayFadeTime" value="4" />')
+        else:
+            y = re.sub(r'<int name="InputTouchOverlayFadeTime" value="6" />', '<int name="InputTouchOverlayFadeTime" value="4" />', y)
+        st['touch_set'] = time.strftime('%F')
+    if y == x:
+        return 'touch overlay as it was'
+    if not d.exists(sf + '.bak-eflix-touch'):
+        d.write(sf + '.bak-eflix-touch', x.encode())
+    d.write(sf, y.encode(), 'touch overlay')
+    return 'touch overlay on, fades after 4 s'
+
+
 def run(a):
     conf = load(os.path.join(CONF_DIR, a.device + '.json'), None)
     if not conf:
@@ -677,6 +704,10 @@ def run(a):
             log(a.device, 'theme: ' + theme(d, st))
         except Exception as ex:
             log(a.device, 'theme: %s' % str(ex)[:200])
+    try:
+        log(a.device, 'touch: ' + touch(d, st))
+    except Exception as ex:
+        log(a.device, 'touch: %s' % str(ex)[:200])
     log(a.device, retroarch(d, st))
     try:
         log(a.device, bios(rm, d, plats))
