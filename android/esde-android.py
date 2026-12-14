@@ -659,6 +659,56 @@ def save_sync(rm, d, st, conf):
     return '%d save(s) sent, %d taken%s' % (up, down, (', %d problem(s)' % len(errs)) if errs else '')
 
 
+def is_flycast_zip(s):
+    return s.get('emulator') == 'flycast' and s.get('file_name', '').lower().endswith('.saves.zip')
+
+
+def flycast_vmu(data, ser):
+    """The game's own VMU from a stream (broker) Flycast archive: flycast/<disc product number>_vmu_save_A1.bin."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        for n in z.namelist():
+            if n.lower() == ('flycast/%s_vmu_save_a1.bin' % ser).lower():
+                b = z.read(n)
+                return b if len(b) == 131072 else None
+    except zipfile.BadZipFile:
+        pass
+    return None
+
+
+def push_flycast_zip(rm, d, conf, rid, stem, ser, vmu, allr):
+    """decksync push_flycast_zip: the VMU as a stream-node Flycast archive (+ the last stream's dc_nvmem.bin), so the
+    stream boots the game with this newer VMU. Returns RomM's answer, or None."""
+    try:
+        files = {'flycast/%s_vmu_save_A1.bin' % ser: vmu}
+        old = [x for x in allr if is_flycast_zip(x)]
+        if old:
+            newest = max(old, key=lambda x: ts(x.get('updated_at')))
+            try:
+                z = zipfile.ZipFile(io.BytesIO(rm.api('GET', '/saves/%d/content' % newest['id'], raw=True, timeout=60)))
+                if 'flycast/dc_nvmem.bin' in z.namelist():
+                    files['flycast/dc_nvmem.bin'] = z.read('flycast/dc_nvmem.bin')
+            except (zipfile.BadZipFile, urllib.error.URLError):
+                pass
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+            for k in sorted(files):
+                z.writestr(k, files[k])
+            z.writestr('.broker-manifest.json', json.dumps({
+                'version': 1, 'created_at': time.time(),
+                'session': {'emulator': 'flycast', 'core': None, 'platform': 'dc', 'rom_id': int(rid), 'rom': stem,
+                            'rom_file': None, 'state_slot': None, 'device': d.name},
+                'files': [{'path': k, 'kind': 'save'} for k in sorted(files)]}, indent=2))
+        q = {'rom_id': rid, 'emulator': 'flycast', 'autocleanup': 'true', 'autocleanup_limit': 10}
+        if conf.get('device_id'):
+            q['device_id'] = conf['device_id']
+        name = '%s [flycast %s].saves.zip' % (stem[:150], time.strftime('%Y-%m-%d %H-%M-%S'))
+        return rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (name, buf.getvalue())}, timeout=120)
+    except Exception as ex:
+        log(d.name, 'save: flycast archive for %s not sent: %s' % (stem, str(ex)[:150]))
+        return None
+
+
 def srm_sync_one(rm, d, st, conf, rid, g, tree, hist):
     core = M['SAVE_CORE'].get(g.get('slug'))
     stem = os.path.splitext(os.path.basename(g['rel']))[0]
@@ -673,16 +723,33 @@ def srm_sync_one(rm, d, st, conf, rid, g, tree, hist):
     lb = d.read(local) if local else None
     lh = hashlib.md5(lb).hexdigest() if lb else None
     rec = st.setdefault('saves', {}).setdefault(rid, {})
-    rs = [s for s in rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or [] if s.get('file_name', '').lower().endswith('.srm')]
-    s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
+    allr = rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or []
+    srms = [s for s in allr if s.get('file_name', '').lower().endswith('.srm')]
+    # Dreamcast (2026-12-14): the stream nodes' Flycast keeps this game's VMU in its own exit archive, count those too
+    rs = srms + ([s for s in allr if is_flycast_zip(s)] if g.get('slug') == 'dc' else [])
+    s = max(rs, key=lambda x: (ts(x.get('updated_at')), x.get('file_name', '').lower().endswith('.srm'))) if rs else None
     local_changed = lh is not None and lh != rec.get('local')
     # RomM 5.5 replaces '<rom>.srm' IN PLACE (same id, new bytes) when another device uploads it: compare the
     # content hash too (an .srm's content_hash is its md5), not only the id (2026-12-14 chain test)
     remote_changed = s is not None and (s['id'] != rec.get('remote') or
                                         bool(s.get('content_hash')) and s['content_hash'] != rec.get('remote_hash', rec.get('local')))
+    if remote_changed and lh and lh == s.get('content_hash'):
+        # same bytes on both sides (first sync of a save copied by hand, or both got it elsewhere): just remember it
+        if not d.dry:
+            rec.update(remote=s['id'], remote_hash=lh, local=lh, at=time.time())
+        return 0, 0
     pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > d.mtime(local))
     if pull:
         data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
+        if is_flycast_zip(s):
+            data = flycast_vmu(data, local_name[:-len('.A1.bin')])
+            if data is None:      # an older stream archive without this game's own VMU: the newest .srm instead
+                s2 = max(srms, key=lambda x: ts(x.get('updated_at'))) if srms else None
+                if s2 is None or s2['id'] == rec.get('remote'):
+                    if not d.dry:
+                        rec.update(remote=s['id'], remote_hash=s.get('content_hash'))
+                    return 0, 0
+                s, data = s2, rm.api('GET', '/saves/%d/content' % s2['id'], raw=True)
         dest = local or '%s/%s/%s' % (RA_SAVES, CORE_DIR.get(core, ''), local_name)
         if lb:
             bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
@@ -690,7 +757,8 @@ def srm_sync_one(rm, d, st, conf, rid, g, tree, hist):
             open(os.path.join(bd, local_name), 'wb').write(lb)
         d.write(dest.replace('//', '/'), data, 'save from RomM')
         if not d.dry:
-            rec.update(remote=s['id'], remote_hash=hashlib.md5(data).hexdigest(), local=hashlib.md5(data).hexdigest(), at=time.time())
+            rec.update(remote=s['id'], remote_hash=s.get('content_hash') or hashlib.md5(data).hexdigest(),
+                       local=hashlib.md5(data).hexdigest(), at=time.time())
         log(d.name, 'save: took RomM\'s save for %s' % stem)
         return 0, 1
     elif local_changed:
@@ -708,6 +776,8 @@ def srm_sync_one(rm, d, st, conf, rid, g, tree, hist):
             log(d.name, 'save: both changed, the %s copy of %s is newer: RomM\'s copy kept in history' % (d.name, stem))
         if not d.dry:
             r = rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (stem + '.srm', lb)}, timeout=120)
+            if g.get('slug') == 'dc':   # same second as the .srm, which wins the tie above and is what's recorded
+                push_flycast_zip(rm, d, conf, rid, stem, local_name[:-len('.A1.bin')], lb, allr)
             rec.update(remote=(r or {}).get('id', rec.get('remote')), remote_hash=(r or {}).get('content_hash') or lh,
                        local=lh, at=time.time())
         log(d.name, 'save: sent the %s save for %s' % (d.name, stem))

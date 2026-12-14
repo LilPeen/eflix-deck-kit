@@ -32,6 +32,7 @@ ECONF = _conf()
 ROMM = ECONF.get('ROMM_URL', '').rstrip('/')   # set by the kit (or by hand) in ~/.config/eflix/decksync.conf
 WEB = ECONF.get('WEB_URL', ROMM[:-4] if ROMM.endswith('/api') else ROMM).rstrip('/')   # where people approve the pairing code
 UA = {'User-Agent': 'eflix-decksync/1.0'}
+DEVICE_TAG = ECONF.get('DEVICE_TAG', 'steamdeck')     # who made an archive (broker manifest 'device')
 HOME = os.path.expanduser('~')
 D = os.path.join(HOME, '.local/share/eflix/decksync-data')
 # Per-machine paths (2026-12-14): <D>/paths.json, every key optional, absent on the Deck. Used by GLaDOS's EmuDeck for
@@ -469,20 +470,56 @@ def backup_local(e, files):
 
 
 # ---------------- remote ----------------
+def is_flycast_zip(s):
+    return s.get('emulator') == 'flycast' and s.get('file_name', '').lower().endswith('.saves.zip')
+
+
+def flycast_vmu(e, data):
+    """The game's own VMU from a stream (broker) Flycast archive: flycast/<disc product number>_vmu_save_A1.bin."""
+    ser = dc_serial(e['path'])
+    if not ser:
+        return None
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        for n in z.namelist():
+            if n.lower() == ('flycast/%s_vmu_save_a1.bin' % ser).lower():
+                b = z.read(n)
+                return b if len(b) == 131072 else None
+    except zipfile.BadZipFile:
+        pass
+    return None
+
+
 def remote_newest(e):
     slug, mode, info = P[e['folder']]
     rs = api('GET', '/saves?rom_id=%d' % e['rid'], timeout=8) or []
-    if mode in ('ra', 'raw'):
+    if e['folder'] == 'dreamcast':
+        # 2026-12-14: the stream nodes play Dreamcast in standalone Flycast and keep the per-game VMU inside their
+        # "<rom> [flycast <time>].saves.zip" exit archive: count those too, so a VMU saved on a stream reaches here
+        rs = [s for s in rs if s.get('file_name', '').lower().endswith('.srm') or is_flycast_zip(s)]
+    elif mode in ('ra', 'raw'):
         rs = [s for s in rs if s.get('file_name', '').lower().endswith('.srm')]
     else:
         rs = [s for s in rs if s.get('emulator') == info['emu'] and s.get('file_name', '').lower().endswith('.zip')]
-    rs.sort(key=lambda s: ts(s.get('updated_at')), reverse=True)
+    rs.sort(key=lambda s: (ts(s.get('updated_at')), s.get('file_name', '').lower().endswith('.srm')), reverse=True)
     return rs[0] if rs else None
 
 
 def pull(e, s, st):
     slug, mode, info = P[e['folder']]
     data = api('GET', '/saves/%d/content' % s['id'], raw=True, timeout=60)
+    if mode == 'raw' and is_flycast_zip(s):
+        vmu = flycast_vmu(e, data)
+        if vmu is None:
+            # an older stream archive without this game's own VMU (shared vmu_save_A1.bin): take the newest .srm
+            rs = sorted([x for x in api('GET', '/saves?rom_id=%d' % e['rid'], timeout=8) or []
+                         if x.get('file_name', '').lower().endswith('.srm')], key=lambda x: ts(x.get('updated_at')), reverse=True)
+            rec = st.setdefault('games', {}).setdefault(str(e['rid']), {})
+            if rs and rs[0]['id'] != rec.get('remote_id'):
+                return pull(e, rs[0], st)
+            rec.update(remote_id=s['id'], remote_hash=s.get('content_hash'))
+            return
+        data = vmu
     cur = local_files(e)
     backup_local(e, cur)
     if mode in ('ra', 'raw'):
@@ -541,7 +578,7 @@ def push(e, st, files=None, overwrite=False):
             z.writestr('.broker-manifest.json', json.dumps({
                 'version': 1, 'created_at': time.time(),
                 'session': {'emulator': info['emu'], 'core': None, 'platform': slug, 'rom_id': e['rid'],
-                            'rom': e['stem'], 'rom_file': e['path'], 'state_slot': None, 'device': 'steamdeck'},
+                            'rom': e['stem'], 'rom_file': e['path'], 'state_slot': None, 'device': DEVICE_TAG},
                 'files': [{'path': k, 'kind': 'save'} for k in sorted(files)]}, indent=2))
         data = buf.getvalue()
         name, tag = '%s [%s %s].saves.zip' % (e['stem'][:150], info['emu'], stamp), info['emu']
@@ -551,11 +588,51 @@ def push(e, st, files=None, overwrite=False):
     if overwrite:
         q['overwrite'] = 'true'   # newer-wins already decided (and the server copy kept in history/): RomM 5.5 says 409 otherwise
     r = api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (name, data)}, timeout=120)
+    if e['folder'] == 'dreamcast':
+        push_flycast_zip(e, data, st)      # the stream's Flycast only restores its own archive format (same second
+        #                                    as the .srm: remote_newest prefers the .srm on a tie, recorded below)
     rec = st.setdefault('games', {}).setdefault(str(e['rid']), {})
     rec.update(remote_id=(r or {}).get('id', rec.get('remote_id')), remote_hash=(r or {}).get('content_hash'),
                local=set_hash(files), at=time.time())
     log('pushed %s save for %s' % (slug, e['stem']))
     return True
+
+
+def push_flycast_zip(e, vmu, st):
+    """The VMU as a stream-node Flycast archive (flycast/<serial>_vmu_save_A1.bin, plus the console's dc_nvmem.bin
+    from the last stream archive so the BIOS doesn't ask for the date again). No resume state: the stream then boots
+    the game fresh with this, newer, VMU. Returns RomM's answer, or None."""
+    ser = dc_serial(e['path'])
+    if not ser:
+        return None
+    try:
+        files = {'flycast/%s_vmu_save_A1.bin' % ser: vmu}
+        old = [x for x in api('GET', '/saves?rom_id=%d' % e['rid'], timeout=8) or [] if is_flycast_zip(x)]
+        if old:
+            newest = max(old, key=lambda x: ts(x.get('updated_at')))
+            try:
+                z = zipfile.ZipFile(io.BytesIO(api('GET', '/saves/%d/content' % newest['id'], raw=True, timeout=60)))
+                if 'flycast/dc_nvmem.bin' in z.namelist():
+                    files['flycast/dc_nvmem.bin'] = z.read('flycast/dc_nvmem.bin')
+            except (zipfile.BadZipFile, urllib.error.URLError):
+                pass
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+            for k in sorted(files):
+                z.writestr(k, files[k])
+            z.writestr('.broker-manifest.json', json.dumps({
+                'version': 1, 'created_at': time.time(),
+                'session': {'emulator': 'flycast', 'core': None, 'platform': 'dc', 'rom_id': e['rid'], 'rom': e['stem'],
+                            'rom_file': None, 'state_slot': None, 'device': DEVICE_TAG},
+                'files': [{'path': k, 'kind': 'save'} for k in sorted(files)]}, indent=2))
+        q = {'rom_id': e['rid'], 'emulator': 'flycast', 'autocleanup': 'true', 'autocleanup_limit': 10}
+        if st.get('device_id'):
+            q['device_id'] = st['device_id']
+        name = '%s [flycast %s].saves.zip' % (e['stem'][:150], time.strftime('%Y-%m-%d %H-%M-%S'))
+        return api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (name, buf.getvalue())}, timeout=120)
+    except Exception as ex:
+        log('flycast archive for %s not sent: %s' % (e['stem'], str(ex)[:150]))
+        return None
 
 
 def remote_moved(s, rec, files, mode):
@@ -596,6 +673,11 @@ def reconcile(e, st, prefer_pull):
     lh = set_hash(files)
     local_changed = lh is not None and lh != rec.get('local')
     remote_changed = remote_moved(s, rec, files, P[e['folder']][1])
+    if remote_changed and P[e['folder']][1] in ('ra', 'raw') and len(files) == 1 and \
+            md5(list(files.values())[0]) == s.get('content_hash'):
+        # same bytes on both sides already (e.g. a save copied by hand): just remember it, nothing to move
+        st.setdefault('games', {})[str(e['rid'])] = dict(rec, remote_id=s['id'], remote_hash=s['content_hash'], local=lh, at=time.time())
+        return
     if remote_changed and not local_changed:
         pull(e, s, st)
     elif local_changed and not remote_changed:
