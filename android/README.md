@@ -55,6 +55,12 @@ python3 android/esde-android.py run --device tablet
   RomM id. `--dry-run` shows what would happen without changing anything.
 - Then open ES-DE: your games are there with names, descriptions, covers, and an **On this Tablet** collection.
 
+**The Steam Deck's look:** add `--theme` once (`run --device tablet --theme`). It downloads the Canvas theme from its
+own GitHub page (about 155 MB, free to share: CC0), puts the E-FLIX splash on ES-DE's start screen and sets ES-DE to
+Canvas, dark capsule colours, carousel layout, aspect ratio automatic (Canvas has 19.5:9 and 16:10 for phones and
+tablets). It only switches the theme if ES-DE still has its first-start theme; a theme you picked stays. Restart
+ES-DE to see it. Undo: ES-DE's menu › UI settings › Theme, or copy `es_settings.xml.bak-eflix-theme` back.
+
 `python3 android/esde-android.py status --device tablet` shows what is installed, free space and the last run.
 
 ## What it changes on the device

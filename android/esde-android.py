@@ -7,7 +7,7 @@ step every time it runs. It shares the kit's maps (SYSTEMS, M3U_OK, BIOS_NAMES f
 from lib/decksync.py), read from this checkout, so the Deck and the device always agree.
 
   esde-android.py pair   --device NAME --serial HOST:PORT --romm URL [--web URL]
-  esde-android.py run    --device NAME [--serial HOST:PORT] [--game ROM_ID ...] [--big-ok] [--dry-run]
+  esde-android.py run    --device NAME [--serial HOST:PORT] [--game ROM_ID ...] [--big-ok] [--theme] [--dry-run]
   esde-android.py status --device NAME [--serial HOST:PORT]
 
 What `run` does (safe to repeat; every step checks first and only adds what's missing):
@@ -19,6 +19,9 @@ What `run` does (safe to repeat; every step checks first and only adds what's mi
   3. BIOS: RomM's firmware files to RetroArch/system (missing ones only) and the names cores look for (BIOS_NAMES).
   4. RetroArch: quit with Select+Start, menu with L3+R3, on-screen buttons hidden with a controller, and (once) "pick
      up where you left off" (save + load state on close/start). Its config is backed up once (*.bak-eflix).
+  6. --theme: the Deck's look. Canvas (Siddy212/canvas-es-de, CC0) from its official GitHub source at the commit
+     E-Mirror uses, the E-FLIX splash (android/branding/splash.svg), and ES-DE set to Canvas dark-capsule /
+     carousel-carousel / aspect automatic - only over ES-DE's first-run theme; a theme you picked stays.
   5. Saves: RetroArch battery saves (.srm) sync with RomM exactly like decksync (same core tags, so the Deck, the TV,
      the browser and this device share one save). Both changed: the newer wins. The device copy is always backed up
      first (on this computer: ~/.local/share/eflix-android/<device>/history/).
@@ -531,6 +534,80 @@ def save_sync(rm, d, st, conf):
     return '%d save(s) sent, %d taken' % (up, down)
 
 
+CANVAS_COMMIT = 'c615aa94313646199f1b0e6c5478b7fe6839e8c4'      # same as E-Mirror's ViviEsdeTheme
+GIF_OK = bytes.fromhex('47494638396101000100800000000000ffffff21f90401640000002c000000000100010000020144003b')
+
+
+def theme(d, st):
+    """The Deck's look (kit theme()): Canvas + E-FLIX splash + settings (first time only, your choice stays)."""
+    out = []
+    tdir = ESDE + '/themes/canvas-es-de'
+    if (d.read(tdir + '/.vivi-commit') or b'').decode().strip() != CANVAS_COMMIT:
+        cache = os.path.join(DATA, 'canvas-%s.zip' % CANVAS_COMMIT[:12])
+        if not os.path.exists(cache):
+            log(d.name, 'downloading Canvas from GitHub (about 155 MB)')
+            os.makedirs(DATA, exist_ok=True)
+            urllib.request.urlretrieve('https://codeload.github.com/Siddy212/canvas-es-de/zip/' + CANVAS_COMMIT, cache + '.part')
+            os.replace(cache + '.part', cache)
+        with tempfile.TemporaryDirectory(prefix='canvas-') as tmp:
+            with zipfile.ZipFile(cache) as z:
+                root = os.path.realpath(tmp) + os.sep
+                if any(not os.path.realpath(os.path.join(tmp, n)).startswith(root) for n in z.namelist()):
+                    raise RuntimeError('bad zip entry')
+                z.extractall(tmp)
+            top = [os.path.join(tmp, x) for x in os.listdir(tmp)][0]
+            ad = os.path.join(top, 'wallpapers', 'animated')
+            os.makedirs(ad, exist_ok=True)
+            for n in set(re.findall(r'wallpapers/animated/([\w-]+)<', open(os.path.join(top, 'colors.xml')).read())):
+                open(os.path.join(ad, n + '.gif'), 'wb').write(GIF_OK)    # 1 s delay; 0 ms hangs ES-DE (kit note)
+            open(os.path.join(top, '.vivi-commit'), 'w').write(CANVAS_COMMIT)
+            if not d.dry:
+                d.sh('rm -rf %s' % d.q(ESDE + '/themes/.canvas-new'))
+            d.push_path(top, ESDE + '/themes/.canvas-new')
+            if not d.dry:
+                d.sh('mkdir -p %s/themes/.canvas-new/wallpapers/animated; for f in %s/wallpapers/animated/*; do [ -f "$f" ] && '
+                     '! cmp -s "$f" %s/themes/.canvas-new/wallpapers/animated/"$(basename "$f")" && cp -n "$f" %s/themes/.canvas-new/'
+                     'wallpapers/animated/ ; done 2>/dev/null; rm -rf %s; mv %s/themes/.canvas-new %s' % (
+                         ESDE, d.q(tdir), ESDE, ESDE, d.q(tdir), ESDE, d.q(tdir)))
+        out.append('Canvas installed')
+    else:
+        out.append('Canvas there')
+    splash = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'branding', 'splash.svg'), 'rb').read()
+    sp = ESDE + '/resources/graphics/splash.svg'
+    cur = d.read(sp)
+    if cur != splash:
+        if cur and not d.exists(sp + '.bak-eflix'):
+            d.write(sp + '.bak-eflix', cur)
+        d.write(sp, splash, 'E-FLIX splash'); out.append('E-FLIX splash set')
+    sf = ESDE + '/settings/es_settings.xml'
+    x = (d.read(sf) or b'').decode('utf-8', 'replace')
+    m = re.search(r'<string name="Theme" value="([^"]*)" />', x)
+    curt = m.group(1) if m else ''
+    if not x:
+        out.append('ES-DE settings missing (start ES-DE once)')
+    elif d.running('org.es_de.frontend'):
+        out.append('ES-DE is open: theme settings next time')
+    elif curt != 'canvas-es-de' and (st.get('theme_set') or curt not in ('', 'linear-es-de', 'slate-es-de')):
+        out.append('your theme (%s) stays' % curt)
+    else:
+        want = [('SplashScreenProgressBarColor', '22E6F0')]
+        if curt != 'canvas-es-de':
+            want += [('Theme', 'canvas-es-de'), ('ThemeSet', 'canvas-es-de'), ('ThemeColorScheme', 'dark-capsule'),
+                     ('ThemeVariant', 'carousel-carousel'), ('ThemeAspectRatio', 'automatic'), ('ThemeFontSize', 'medium')]
+        y = x
+        for k, v in want:
+            tag = '<string name="%s" value="%s" />' % (k, v)
+            pat = r'<string name="%s" value="[^"]*" />' % k
+            y = re.sub(pat, tag, y) if re.search(pat, y) else y.replace('</config>', tag + '\n</config>') if '</config>' in y else y.rstrip() + '\n' + tag + '\n'
+        if y != x:
+            if not d.exists(sf + '.bak-eflix-theme'):
+                d.write(sf + '.bak-eflix-theme', x.encode())
+            d.write(sf, y.encode(), 'theme settings')
+            st['theme_set'] = time.strftime('%F')
+            out.append('Canvas chosen (restart ES-DE)')
+    return ', '.join(out)
+
+
 def run(a):
     conf = load(os.path.join(CONF_DIR, a.device + '.json'), None)
     if not conf:
@@ -560,6 +637,11 @@ def run(a):
             log(a.device, 'game %s: %s' % (rid, str(ex)[:200]))
         if not a.dry_run:
             save_json(stf, st)
+    if a.theme:
+        try:
+            log(a.device, 'theme: ' + theme(d, st))
+        except Exception as ex:
+            log(a.device, 'theme: %s' % str(ex)[:200])
     log(a.device, retroarch(d, st))
     try:
         log(a.device, bios(rm, d, plats))
@@ -640,6 +722,7 @@ def main():
     r = sp.add_parser('run'); r.add_argument('--device', required=True); r.add_argument('--serial')
     r.add_argument('--game', type=int, action='append'); r.add_argument('--big-ok', action='store_true')
     r.add_argument('--dry-run', action='store_true')
+    r.add_argument('--theme', action='store_true', help="the Steam Deck's look: Canvas theme + E-FLIX splash")
     s = sp.add_parser('status'); s.add_argument('--device', required=True); s.add_argument('--serial')
     a = ap.parse_args()
     {'pair': pair, 'run': run, 'status': status}[a.cmd](a)
