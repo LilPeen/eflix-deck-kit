@@ -62,6 +62,16 @@ Canvas, dark capsule colours, carousel layout, aspect ratio automatic (Canvas ha
 tablets). It only switches the theme if ES-DE still has its first-start theme; a theme you picked stays. Restart
 ES-DE to see it. Undo: ES-DE's menu › UI settings › Theme, or copy `es_settings.xml.bak-eflix-theme` back.
 
+**Adding games later (pick them yourself):**
+- On the E-Flix Games site, add the game to the collection this device copies (the owner's tablet uses `--collection
+  "My Deck"`, the same games as the Steam Deck; a separate "My Tablet" collection can be made any time and then used
+  without `--collection`), then run the tool again. Games over 1 GB are skipped unless you add `--big-ok`.
+- Or copy one game by its RomM id (the number in its E-Flix Games page address): `run --device tablet --game 15591 --big-ok`
+  copies just that game, even if it's big (`--big-ok` then only applies to the games you named, as long as you don't
+  also pass `--collection`).
+- Switch games need Eden with your own keys and firmware (Eden › Install keys / Install firmware, or copied in by the
+  setup helper); ES-DE starts Switch games in Eden by default.
+
 `python3 android/esde-android.py status --device tablet` shows what is installed, free space and the last run.
 
 ## What it changes on the device
