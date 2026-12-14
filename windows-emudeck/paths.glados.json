@@ -1,0 +1,11 @@
+{"emulation": "/mnt/d/Emulation",
+ "ra_saves": "/mnt/d/Emulation/saves/retroarch/saves",
+ "dolphin": "/mnt/d/Emulation/saves/dolphin",
+ "azahar_sdmc": "/mnt/d/Emulation/saves/azahar/saves",
+ "ppsspp_psp": "/mnt/c/Users/emiro/AppData/Roaming/EmuDeck/Emulators/PPSSPP/memstick/PSP",
+ "cemu_mlc": "/mnt/c/Users/emiro/AppData/Roaming/EmuDeck/Emulators/cemu/mlc01",
+ "systems": ["nes", "famicom", "snes", "sfc", "gb", "gbc", "gba", "genesis", "megadrive", "mastersystem", "gamegear",
+             "segacd", "sega32x", "n64", "pcengine", "atari2600", "ngp", "ngpc", "wonderswan", "wonderswancolor",
+             "msx", "msx2", "nds", "psx", "gc", "ps2", "wii", "n3ds", "psp", "wiiu"],
+ "index_from_api": true,
+ "rom_prefixes": {"D:\\Emulation\\esde-roms\\": "/mnt/d/Emulation/roms/", "D:\\Emulation\\roms\\": "/mnt/d/Emulation/roms/"}}

@@ -34,6 +34,15 @@ WEB = ECONF.get('WEB_URL', ROMM[:-4] if ROMM.endswith('/api') else ROMM).rstrip(
 UA = {'User-Agent': 'eflix-decksync/1.0'}
 HOME = os.path.expanduser('~')
 D = os.path.join(HOME, '.local/share/eflix/decksync-data')
+# Per-machine paths (2026-12-14): <D>/paths.json, every key optional, absent on the Deck. Used by GLaDOS's EmuDeck for
+# Windows, synced from WSL: {"emulation": "/mnt/d/Emulation", "ra_saves": ..., "dolphin": ..., "ppsspp_psp": ...,
+# "azahar_sdmc": ..., "cemu_mlc": ..., "rpcs3_hdd0": ..., "eden": ..., "systems": ["snes", ...] (only these folders),
+# "index_from_api": true (rom folders are links WSL can't follow: index RomM's file names instead of listing them),
+# "rom_prefixes": {"D:\\Emulation\\esde-roms\\": "/mnt/d/Emulation/roms/"} (Windows paths the hooks get)}
+try:
+    PATHS = json.load(open(os.path.join(D, 'paths.json')))
+except (OSError, ValueError):
+    PATHS = {}
 TOKEN = os.path.join(D, '.romm-token')
 STATE = os.path.join(D, 'state.json')
 TITLES = os.path.join(D, 'titles.json')   # learned save folders per game (own file: state.json is rewritten often)
@@ -54,7 +63,7 @@ def emudeck_path(key, default):
     return default
 
 
-EMU = emudeck_path('emulationPath', '/run/media/deck/sdcard/Emulation')
+EMU = PATHS.get('emulation') or emudeck_path('emulationPath', '/run/media/deck/sdcard/Emulation')
 ROMS = os.path.join(EMU, 'roms')
 SAVES = os.path.join(EMU, 'saves')
 
@@ -73,9 +82,11 @@ def ra_savedir():
     return os.path.join(HOME, '.var/app/org.libretro.RetroArch/config/retroarch/saves')
 
 
-RA_SRM = os.path.join(ra_savedir(), '{stem}.srm')
+RA_SRM = os.path.join(PATHS.get('ra_saves') or ra_savedir(), '{stem}.srm')
 def _eden_root():
     """Eden's data root: EmuDeck points nand at Emulation/storage/eden on the SD (qt-config.ini), else ~/.local/share/eden."""
+    if PATHS.get('eden'):
+        return PATHS['eden']
     try:
         for ln in open(os.path.join(HOME, '.config/eden/qt-config.ini')):
             if ln.startswith('nand_directory='):
@@ -108,13 +119,15 @@ P = {
     'switch': ('switch', 'zip', {'emu': 'eden', 'root': _eden_root(),
                                  'subtrees': ['nand/user/save', 'nand/system/save/8000000000000010'],
                                  'always': ['nand/system/save/8000000000000010'], 'title': 'switch'}),
-    'wiiu': ('wiiu', 'zip', {'emu': 'cemu', 'root': os.path.join(ROMS, 'wiiu/mlc01'), 'subtrees': ['usr/save'], 'title': 'mtime'}),
-    'ps3': ('ps3', 'zip', {'emu': 'rpcs3', 'root': os.path.join(EMU, 'storage/rpcs3/dev_hdd0'), 'subtrees': ['home/00000001/savedata'], 'title': 'mtime'}),
-    'psp': ('psp', 'zip', {'emu': 'ppsspp', 'root': os.path.join(HOME, '.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP'),
+    'wiiu': ('wiiu', 'zip', {'emu': 'cemu', 'root': PATHS.get('cemu_mlc') or os.path.join(ROMS, 'wiiu/mlc01'), 'subtrees': ['usr/save'], 'title': 'mtime'}),
+    'ps3': ('ps3', 'zip', {'emu': 'rpcs3', 'root': PATHS.get('rpcs3_hdd0') or os.path.join(EMU, 'storage/rpcs3/dev_hdd0'), 'subtrees': ['home/00000001/savedata'], 'title': 'mtime'}),
+    'psp': ('psp', 'zip', {'emu': 'ppsspp', 'root': PATHS.get('ppsspp_psp') or os.path.join(HOME, '.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP'),
                            'subtrees': ['SAVEDATA'], 'title': 'mtime'}),
 }
 def _azahar_sdmc():
     # Azahar (3DS) keeps game saves on its virtual SD card; EmuDeck moves it to Emulation/storage
+    if PATHS.get('azahar_sdmc'):
+        return PATHS['azahar_sdmc']
     for ini in ('.config/azahar-emu/qt-config.ini', '.config/citra-emu/qt-config.ini', '.config/lime3ds-emu/qt-config.ini'):
         try:
             for line in open(os.path.join(HOME, ini)):
@@ -127,13 +140,16 @@ def _azahar_sdmc():
 
 # 3DS: per game = its title save folder + its extdata folder (2026-12-02)
 P['n3ds'] = ('3ds', 'zip', {'emu': 'azahar', 'root': _azahar_sdmc(), 'subtrees': ['Nintendo 3DS'], 'title': 'mtime'})
-DOLPHIN = os.path.join(HOME, '.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu')
+DOLPHIN = PATHS.get('dolphin') or os.path.join(HOME, '.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu')
 P['wii'] = ('wii', 'zip', {'emu': 'dolphin', 'root': DOLPHIN, 'subtrees': ['Wii/title'], 'title': 'mtime'})
 P['gc'] = ('ngc', 'card', {'card': 'gc'})
 P['ps2'] = ('ps2', 'card', {'card': 'ps2'})
 # Whole memory cards (RomM /api/memory-cards), merged per game: a GameCube GCI file / a PS2 folder-card save folder.
 CARDS = {'gc': {'emu': 'dolphin', 'platform': 'ngc', 'root': os.path.join(DOLPHIN, 'GC'), 'unit': 'file'},
          'ps2': {'emu': 'pcsx2', 'platform': 'ps2', 'root': os.path.join(SAVES, 'pcsx2/saves/Mcd001.ps2'), 'unit': 'top'}}
+if PATHS.get('systems'):      # this machine syncs only these systems (e.g. GLaDOS: Switch runs Ryujinx, not Eden)
+    P = {k: v for k, v in P.items() if k in PATHS['systems']}
+    CARDS = {k: v for k, v in CARDS.items() if k in PATHS['systems']}
 CONF = os.path.join(D, 'roots.json')   # per-machine overrides, e.g. {"wiiu": "/run/media/.../mlc01"}
 
 
@@ -242,7 +258,7 @@ def index():
     idx = {}
     for folder, (slug, _, _) in P.items():
         d = os.path.join(ROMS, folder)
-        if not os.path.isdir(d) or slug not in plats:
+        if slug not in plats or not (PATHS.get('index_from_api') or os.path.isdir(d)):
             continue
         names = {}
         off = 0
@@ -255,6 +271,11 @@ def index():
             if not isinstance(r, dict) or off + 500 >= (r.get('total') or 0):
                 break
             off += 500
+        if PATHS.get('index_from_api'):     # the folder IS RomM's library (links): every RomM file name is a local game
+            for f, rid in names.items():
+                if os.path.splitext(f)[1]:
+                    idx[os.path.join(d, f)] = rid
+            continue
         for f in os.listdir(d):
             rid = names.get(f) or names.get(os.path.splitext(f)[0])
             if rid:
@@ -269,6 +290,12 @@ def find_rom(args):
     """The rom path a launcher was given (first existing file/dir under the roms folder)."""
     real_roms = os.path.realpath(ROMS)
     for a in args:
+        for pre, to in (PATHS.get('rom_prefixes') or {}).items():   # Windows launcher path (\\ or /) -> this machine's
+            w, pre = (a or '').replace('\\', '/'), pre.replace('\\', '/')
+            if a and w.lower().startswith(pre.lower()):
+                a = os.path.join(to, w[len(pre):])
+        if a and PATHS.get('index_from_api') and os.path.normpath(a).startswith(ROMS + os.sep):
+            return os.path.normpath(a)       # links WSL can't follow: trust the path, the index knows the game
         if not a or not os.path.exists(a):
             continue
         r = os.path.realpath(a)
