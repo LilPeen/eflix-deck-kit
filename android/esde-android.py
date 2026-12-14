@@ -25,6 +25,11 @@ What `run` does (safe to repeat; every step checks first and only adds what's mi
   5. Saves: RetroArch battery saves (.srm) sync with RomM exactly like decksync (same core tags, so the Deck, the TV,
      the browser and this device share one save). Both changed: the newer wins. The device copy is always backed up
      first (on this computer: ~/.local/share/eflix-android/<device>/history/).
+     Standalone emulators too (adb can reach their Android/data folders; apps can't): Switch in Eden, Wii in Dolphin,
+     PSP in PPSSPP as decksync's "<rom> [<emu> <time>].saves.zip" (Eden's user folder is renamed to/from the one the
+     other devices use, this device's profile list is never replaced), GameCube = RomM's shared Dolphin card, merged
+     per GCI file. Games put there by E-Vault or by hand count too. Not possible: PSX in DuckStation (its cards are
+     private, mode 600; PCSX ReARMed/SwanStation .srm work), PS2 (no Android emulator uses a folder card), 3DS.
 
 The difference from the Deck / E-Mirror: there is no "download when you start it" (Android ES-DE can't run a script
 before a game). Pick games on the E-Flix Games site (collection "My Tablet") and run this; or use E-Mirror.
@@ -662,6 +667,319 @@ def save_sync(rm, d, st, conf):
     return '%d save(s) sent, %d taken' % (up, down)
 
 
+# ---------------- standalone emulators (2026-12-14) ----------------
+# adb's shell user can read and write the emulators' own folders under Android/data (apps, even with All files access,
+# can't on Android 11+). Same archives as decksync, so the Deck, the stream nodes and this device share one save:
+#   Switch (Eden), Wii (Dolphin), PSP (PPSSPP): "<rom> [<emu> <time>].saves.zip", paths relative to the emulator's
+#   user folder + .broker-manifest.json; GameCube: RomM's shared Dolphin memory card (GCI files, merged per file).
+# Not here: PSX in DuckStation (its memory cards are mode 600, unreadable even for adb), PS2 (no PS2 emulator keeps a
+# folder card on Android), 3DS (Azahar keeps its user folder where you pick it; not installed on the tablet yet).
+AD = SD + '/Android/data'
+EMU_ZIP = {
+    'switch': {'emu': 'eden', 'pkg': 'dev.eden.eden_emulator', 'roots': [AD + '/dev.eden.eden_emulator/files'],
+               'subtrees': ['nand/user/save', 'nand/system/save/8000000000000010'],
+               'always': ['nand/system/save/8000000000000010']},
+    'wii': {'emu': 'dolphin', 'pkg': 'org.dolphinemu.dolphinemu', 'roots': [AD + '/org.dolphinemu.dolphinemu/files'],
+            'subtrees': ['Wii/title'], 'always': []},
+    'psp': {'emu': 'ppsspp', 'pkg': 'org.ppsspp.ppsspp', 'roots': [AD + '/org.ppsspp.ppsspp/files/PSP',
+                                                                  AD + '/org.ppsspp.ppssppgold/files/PSP', SD + '/PSP'],
+            'subtrees': ['SAVEDATA'], 'always': []},
+}
+GC_ROOT = AD + '/org.dolphinemu.dolphinemu/files/GC'   # Dolphin's default slot A = GCI folder GC/<region>/Card A
+EDEN_USER = 'nand/user/save/0000000000000000/'
+ZERO_UUID = '0' * 32
+
+
+def dev_root(d, info):
+    for r in info['roots']:
+        if d.sh('[ -d %s ] && echo y' % d.q(r)).strip() == 'y':
+            return r
+    return None
+
+
+def dev_tree(d, base):
+    """{path relative to base: (size, mtime)} for every file under base (one adb call)."""
+    out = {}
+    for ln in d.sh('[ -d %s ] && find %s -type f -exec stat -c "%%s %%Y %%n" {} + 2>/dev/null' % (d.q(base), d.q(base)),
+                   timeout=300).splitlines():
+        p = ln.split(' ', 2)
+        if len(p) == 3 and p[2].startswith(base + '/'):
+            out[p[2][len(base) + 1:]] = (int(p[0]), int(p[1]))
+    return out
+
+
+def romm_index(rm, d, slugs):
+    """RomM rom id per file name for these platforms (decksync index), cached 6 h."""
+    f = os.path.join(DATA, d.name, 'romidx.json')
+    c = load(f, {})
+    if time.time() - c.get('at', 0) < 6 * 3600 and all(s in c.get('plat', {}) for s in slugs):
+        return c['plat']
+    plats = {p['fs_slug']: p['id'] for p in rm.api('GET', '/platforms') or []}
+    out = c.get('plat', {}) if time.time() - c.get('at', 0) < 6 * 3600 else {}
+    for slug in slugs:
+        names, off = {}, 0
+        while slug in plats:
+            r = rm.api('GET', '/roms?' + urllib.parse.urlencode({'platform_ids': plats[slug], 'limit': 500, 'offset': off}))
+            items = r.get('items', r) if isinstance(r, dict) else r
+            for it in items:
+                names[it['fs_name']] = it['id']
+                names.setdefault(it.get('fs_name_no_ext') or os.path.splitext(it['fs_name'])[0], it['id'])
+            off += 500
+            if not isinstance(r, dict) or off >= (r.get('total') or 0):
+                break
+        out[slug] = names
+    if not d.dry:
+        save_json(f, {'at': time.time(), 'plat': out})
+    return out
+
+
+def device_games(rm, d, st, slugs):
+    """Games really on the device (copied by this tool, E-Vault or by hand; placeholders skipped) -> RomM ids."""
+    games = {}
+    for rid, g in st.get('games', {}).items():
+        if g.get('slug') in slugs:
+            games[rid] = dict(g)
+    idx = romm_index(rm, d, slugs)
+    for slug in slugs:
+        folder = M['SYSTEMS'].get(slug, slug)
+        for ln in d.sh('find %s -mindepth 1 -maxdepth 1 -size +4k 2>/dev/null' % d.q('%s/%s' % (ROMS, folder))).splitlines():
+            rel = os.path.basename(ln.strip())
+            rid = idx.get(slug, {}).get(rel) or idx.get(slug, {}).get(os.path.splitext(rel)[0])
+            if rid:
+                games[str(rid)] = {'slug': slug, 'sys': folder, 'rel': rel}
+    return games
+
+
+def backup_dev(d, rid, files):
+    if not files:
+        return
+    bd = os.path.join(DATA, d.name, 'history', str(rid), time.strftime('%Y%m%d-%H%M%S'))
+    os.makedirs(bd, exist_ok=True)
+    with zipfile.ZipFile(os.path.join(bd, 'local.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+
+
+def eden_profile(d, root):
+    """The device's Eden user folder name (the one non-zero folder under nand/user/save/0000000000000000)."""
+    ps = [x for x in d.ls(root + '/' + EDEN_USER.rstrip('/')) if re.fullmatch(r'[0-9A-Fa-f]{32}', x) and x != ZERO_UUID]
+    return ps[0] if len(ps) == 1 else None
+
+
+def wii_dirs(d, path):
+    """Wii/title/00010000/<game id as hex> from the disc header (ISO/RVZ/WBFS)."""
+    off = {'.iso': 0, '.rvz': 0x58, '.wia': 0x58, '.wbfs': 0x200}.get(os.path.splitext(path)[1].lower())
+    if off is None:
+        return []
+    gid = d.sh('dd if=%s bs=1 skip=%d count=4 2>/dev/null' % (d.q(path), off)).strip()
+    if not re.fullmatch(r'[A-Z0-9]{4}', gid):
+        return []
+    return ['Wii/title/00010000/' + gid.encode().hex()]
+
+
+def title_dirs(d, st, rid, g, slug, root):
+    dirs = set(st.get('titles', {}).get(rid, []))
+    if slug == 'switch':
+        m = re.search(r'\[(0100[0-9A-Fa-f]{12})\]', g['rel'])
+        prof = eden_profile(d, root)
+        if m and prof:
+            tid = m.group(1).upper()
+            dirs |= {EDEN_USER + prof + '/' + tid, EDEN_USER + ZERO_UUID + '/' + tid}
+    elif slug == 'wii':
+        dirs |= set(wii_dirs(d, '%s/%s/%s' % (ROMS, g['sys'], g['rel'])))
+    return sorted(dirs)
+
+
+def learn(st, rid, names, slug):
+    dirs = set()
+    for n in names:
+        p = n.split('/')
+        if slug == 'wii' and n.startswith('Wii/title/') and len(p) >= 5:
+            dirs.add('/'.join(p[:4]))
+        elif slug == 'psp' and n.startswith('SAVEDATA/') and len(p) >= 3:
+            dirs.add('/'.join(p[:2]))
+    if dirs:
+        t = st.setdefault('titles', {})
+        t[rid] = sorted(set(t.get(rid, [])) | dirs)
+
+
+def zip_sync_one(rm, d, st, conf, rid, g, slug, info, root):
+    rec = st.setdefault('saves', {}).setdefault(rid, {})
+    dirs = title_dirs(d, st, rid, g, slug, root)
+    tree = {}
+    for t in dirs + info['always']:
+        tree.update({t + '/' + k: v for k, v in dev_tree(d, root + '/' + t).items()})
+    prof = eden_profile(d, root) if slug == 'switch' else None
+    files = {k: d.read(root + '/' + k) for k in sorted(tree)}
+    files = {k: v for k, v in files.items() if v is not None}
+    game = {k: v for k, v in files.items() if not any(k.startswith(a + '/') for a in info['always'])}
+    lh = hashlib.md5(b''.join(k.encode() + b'\0' + hashlib.md5(v).digest() for k, v in sorted(game.items()))).hexdigest() if game else None
+    lt = max([tree[k][1] for k in game] or [0])
+    rs = [s for s in rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or []
+          if s.get('emulator') == info['emu'] and s.get('file_name', '').lower().endswith('.zip')]
+    s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
+    local_changed = lh is not None and lh != rec.get('local')
+    remote_changed = s is not None and s['id'] != rec.get('remote')
+    stem = os.path.splitext(g['rel'])[0]
+    if remote_changed and (not local_changed or ts(s.get('updated_at')) > lt):
+        data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True, timeout=120)
+        z = zipfile.ZipFile(io.BytesIO(data))
+        names = [n for n in z.namelist() if not n.endswith('/') and n != '.broker-manifest.json'
+                 and any(n.startswith(t + '/') for t in info['subtrees'])]
+        out = {}
+        for n in names:
+            dest = n
+            if slug == 'switch':
+                if any(n.startswith(a + '/') for a in info['always']):
+                    continue        # keep this device's own Eden profile list
+                m = re.match(re.escape(EDEN_USER) + r'([0-9A-Fa-f]{32})/(.*)$', n)
+                if m and m.group(1) != ZERO_UUID:
+                    if not prof:
+                        log(d.name, 'save: %s: Eden has no user profile yet (start Eden once), skipped' % stem)
+                        return 0, 0
+                    st.setdefault('eden', {})['romm_profile'] = m.group(1)
+                    dest = EDEN_USER + prof + '/' + m.group(2)
+            if '..' in dest.split('/'):
+                continue
+            out[dest] = z.read(n)
+        backup_dev(d, rid, files)
+        for dest, b in out.items():
+            d.write(root + '/' + dest, b, 'save from RomM')
+        learn(st, rid, names, slug)
+        newgame = {k: v for k, v in out.items() if not any(k.startswith(a + '/') for a in info['always'])}
+        if not d.dry:
+            merged = dict(game, **newgame)
+            rec.update(remote=s['id'], local=hashlib.md5(b''.join(k.encode() + b'\0' + hashlib.md5(v).digest()
+                                                                  for k, v in sorted(merged.items()))).hexdigest(), at=time.time())
+        log(d.name, 'save: took RomM\'s %s save for %s (RomM save %d)' % (info['emu'], stem, s['id']))
+        return 0, 1
+    if local_changed and game:
+        up = dict(files)
+        if slug == 'switch':
+            # name the user folder like the other devices do (RomM's Eden profile) and send their profile list
+            canon = st.get('eden', {}).get('romm_profile')
+            ref = s
+            if not canon or not ref:
+                ref = ref or next((x for x in sorted(rm.api('GET', '/saves?limit=200', timeout=30) or [],
+                                                     key=lambda x: ts(x.get('updated_at')), reverse=True)
+                                   if x.get('emulator') == 'eden' and x.get('file_name', '').endswith('.zip')), None)
+            if ref:
+                rz = zipfile.ZipFile(io.BytesIO(rm.api('GET', '/saves/%d/content' % ref['id'], raw=True, timeout=120)))
+                for n in rz.namelist():
+                    m = re.match(re.escape(EDEN_USER) + r'([0-9A-Fa-f]{32})/', n)
+                    if m and m.group(1) != ZERO_UUID:
+                        canon = m.group(1)
+                    if n.startswith(info['always'][0] + '/'):
+                        up[n] = rz.read(n)
+                if canon:
+                    st.setdefault('eden', {})['romm_profile'] = canon
+            if canon and prof:
+                up = {(EDEN_USER + canon + k[len(EDEN_USER) + 32:] if k.startswith(EDEN_USER + prof + '/') else k): v
+                      for k, v in up.items()}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+            for k in sorted(up):
+                z.writestr(k, up[k])
+            z.writestr('.broker-manifest.json', json.dumps({
+                'version': 1, 'created_at': time.time(),
+                'session': {'emulator': info['emu'], 'core': None, 'platform': slug, 'rom_id': int(rid), 'rom': stem,
+                            'rom_file': None, 'state_slot': None, 'device': d.name},
+                'files': [{'path': k, 'kind': 'save'} for k in sorted(up)]}, indent=2))
+        name = '%s [%s %s].saves.zip' % (stem[:150], info['emu'], time.strftime('%Y-%m-%d %H-%M-%S'))
+        q = {'rom_id': rid, 'emulator': info['emu'], 'autocleanup': 'true', 'autocleanup_limit': 10}
+        if conf.get('device_id'):
+            q['device_id'] = conf['device_id']
+        if d.dry:
+            log(d.name, 'dry-run: would send the %s save for %s (%d files)' % (info['emu'], stem, len(up)))
+            return 0, 0
+        r = rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (name, buf.getvalue())}, timeout=120)
+        rec.update(remote=(r or {}).get('id', rec.get('remote')), local=lh, at=time.time())
+        log(d.name, 'save: sent the %s %s save for %s (RomM save %s)' % (d.name, info['emu'], stem, (r or {}).get('id')))
+        return 1, 0
+    if lh and not rec.get('local') and s is None:
+        pass
+    return 0, 0
+
+
+def gc_card_sync(rm, d, st, conf):
+    """decksync card_sync for Dolphin's GCI folder: per save file, the newer side wins; the device copy is backed up."""
+    if not d.installed('org.dolphinemu.dolphinemu'):
+        return 'GameCube: Dolphin not installed'
+    if d.running('org.dolphinemu.dolphinemu'):
+        return 'GameCube: Dolphin is open, card left alone'
+    cards = [x for x in (rm.api('GET', '/memory-cards?emulator=dolphin') or []) if x.get('slot', 1) == 1]
+    card = sorted(cards, key=lambda x: x['id'])[0] if cards else None
+    remote, rdates = {}, {}
+    if card:
+        z = zipfile.ZipFile(io.BytesIO(rm.api('GET', '/memory-cards/%d/content' % card['id'], raw=True, timeout=60)))
+        for zi in z.infolist():
+            if not zi.is_dir() and zi.filename != '.broker-manifest.json':
+                remote[zi.filename] = z.read(zi)
+                rdates[zi.filename] = time.mktime(zi.date_time + (0, 0, -1))
+    tree = {k: v for k, v in dev_tree(d, GC_ROOT).items() if re.match(r'[^/]+/Card A/[^/]+\.gci$', k)}
+    local = {k: d.read(GC_ROOT + '/' + k) for k in tree}
+    local = {k: v for k, v in local.items() if v is not None}
+    rec = st.setdefault('cards', {}).setdefault('gc', {})
+    seen = rec.get('units', {})
+    h = lambda b: hashlib.md5(b).hexdigest()
+    took = sent = 0
+    for u, b in remote.items():
+        if not u.endswith('.gci') or (u in local and h(local[u]) == h(b)):
+            continue
+        if u in local and h(local[u]) != seen.get(u) and tree[u][1] >= rdates.get(u, 0):
+            continue                                       # the device's copy changed and is newer: it goes up below
+        if u in local:
+            backup_dev(d, 'card-gc', {u: local[u]})
+        d.write(GC_ROOT + '/' + u, b, 'GameCube save from RomM')
+        local[u] = b; took += 1
+    if any(remote.get(u) is None or h(remote[u]) != h(b) for u, b in local.items()):
+        allf = dict(remote, **local)
+        if not d.dry:
+            if not card:
+                plats = {p['fs_slug']: p['id'] for p in rm.api('GET', '/platforms')}
+                card = rm.api('POST', '/memory-cards', body={'name': 'dolphin memory card', 'emulator': 'dolphin',
+                                                             'platform_id': plats.get('ngc'), 'is_public': False})
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+                for r in sorted(allf):
+                    z.writestr(r, allf[r])
+            rm.api('POST', '/memory-cards/%d/versions' % card['id'], form={'cardFile': (
+                'dolphin memory card [%s %s].card.zip' % (d.name, time.strftime('%Y-%m-%d %H-%M-%S')), buf.getvalue())}, timeout=120)
+        sent = sum(1 for u, b in local.items() if remote.get(u) is None or h(remote[u]) != h(b))
+    if not d.dry:
+        st['cards']['gc'] = {'card_id': card and card['id'], 'units': {u: h(b) for u, b in local.items()}, 'at': time.time()}
+    return 'GameCube card: %d save(s) taken, %d sent' % (took, sent)
+
+
+def emu_save_sync(rm, d, st, conf):
+    out = []
+    slugs = [s for s, i in EMU_ZIP.items() if d.installed(i['pkg'])]
+    games = device_games(rm, d, st, slugs) if slugs else {}
+    for slug in slugs:
+        info = EMU_ZIP[slug]
+        root = dev_root(d, info)
+        mine = {rid: g for rid, g in games.items() if g['slug'] == slug}
+        if not mine:
+            continue
+        if not root:
+            out.append('%s: no %s folder yet' % (slug, info['emu'])); continue
+        if d.running(info['pkg']):
+            out.append('%s: %s is open, saves left alone' % (slug, info['emu'])); continue
+        up = down = 0
+        for rid, g in mine.items():
+            try:
+                u, dn = zip_sync_one(rm, d, st, conf, rid, g, slug, info, root)
+                up += u; down += dn
+            except Exception as ex:
+                log(d.name, 'save: %s %s: %s' % (slug, g['rel'], str(ex)[:200]))
+        out.append('%s: %d sent, %d taken' % (slug, up, down))
+    try:
+        out.append(gc_card_sync(rm, d, st, conf))
+    except Exception as ex:
+        out.append('GameCube card: %s' % str(ex)[:200])
+    return '; '.join(out) or 'no standalone emulator saves'
+
+
 CANVAS_COMMIT = 'c615aa94313646199f1b0e6c5478b7fe6839e8c4'      # same as E-Mirror's ViviEsdeTheme
 GIF_OK = bytes.fromhex('47494638396101000100800000000000ffffff21f90401640000002c000000000100010000020144003b')
 
@@ -822,6 +1140,10 @@ def run(a):
         log(a.device, save_sync(rm, d, st, conf))
     except Exception as ex:
         log(a.device, 'saves: %s' % str(ex)[:200])
+    try:
+        log(a.device, 'emulator saves: ' + emu_save_sync(rm, d, st, conf))
+    except Exception as ex:
+        log(a.device, 'emulator saves: %s' % str(ex)[:200])
     if d.exists(ESDE + '/settings/es_settings.xml'):
         if d.running('org.es_de.frontend'):
             log(a.device, 'ES-DE is open: its lists update on the next run (close ES-DE first)')

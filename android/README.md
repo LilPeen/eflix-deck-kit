@@ -17,6 +17,7 @@ LilPeen/vivi).
 | How games get there | Start one in ES-DE | Start one in ES-DE | Add it to the RomM collection **My Tablet**, then run the tool |
 | Where | SD card (default) or the device | The phone | ES-DE's ROM folder |
 | Save sync (RetroArch) | Before/while/after each game, plus every 6 h | When a game starts and when it saves, plus every 6 h | Every time the tool runs |
+| Save sync (Eden, Dolphin, PPSSPP) | No (Android keeps their folders from apps) | No (same) | Every time the tool runs (Switch, Wii, GameCube card, PSP) |
 | Switch / Wii U | Downloads (with an emulator, e.g. Eden) or the E-Flix stream | Opens the E-Flix stream | Copied like other games (Eden) |
 | Free space | Remove in the app (back to a placeholder) | Remove downloaded games | Delete by hand |
 | Needs | The app on the device | E-Mirror on the device | A computer with adb that can reach the device |
@@ -105,6 +106,14 @@ on-screen pad only while no controller is connected, Eden hides its buttons on c
 - Saves: RetroArch battery saves (`/sdcard/RetroArch/saves/<core>/<game>.srm`) go up to E-Flix Games when they
   changed and come down when E-Flix Games has a newer one. The device's copy is backed up on the computer first
   (`~/.local/share/eflix-android/tablet/history/`); E-Flix Games keeps the last 10 of each game.
+- Standalone emulators: adb can reach their folders under `Android/data` (apps can't, on Android 11 and later), so
+  the tool also syncs **Switch** saves in Eden, **Wii** saves in Dolphin and **PSP** saves in PPSSPP (same archives as
+  the Deck and the stream PCs, newer wins, device copy backed up first), and the **GameCube** memory card (Dolphin's
+  GCI folder, per save file, merged with the shared card). Eden's user folder is translated to the one the other devices
+  use, and your Eden profile list stays as it is. Close the emulator first (an open one is skipped). Games put on the
+  device by E-Vault count too. Not possible: **PS1 in DuckStation** (it keeps its memory cards private; pick PCSX
+  ReARMed or SwanStation for PS1 if you want PS1 saves to sync), **PS2** (Android PS2 emulators use one 8 MB card file,
+  E-Flix keeps a PCSX2 folder card), **3DS** (Azahar's folder is wherever you pick it on first start).
 
 ## Undo
 
