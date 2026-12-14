@@ -506,11 +506,11 @@ def pull(e, s, st):
             with open(dest, 'wb') as f:
                 f.write(z.read(n))
     rec = st.setdefault('games', {}).setdefault(str(e['rid']), {})
-    rec.update(remote_id=s['id'], local=set_hash(local_files(e)), at=time.time())
+    rec.update(remote_id=s['id'], remote_hash=s.get('content_hash'), local=set_hash(local_files(e)), at=time.time())
     log('pulled %s save for %s (RomM save %d)' % (slug, e['stem'], s['id']))
 
 
-def push(e, st, files=None):
+def push(e, st, files=None, overwrite=False):
     slug, mode, info = P[e['folder']]
     files = files if files is not None else local_files(e)
     if not files:
@@ -534,11 +534,44 @@ def push(e, st, files=None):
     q = {'rom_id': e['rid'], 'emulator': tag, 'autocleanup': 'true', 'autocleanup_limit': 10}
     if st.get('device_id'):
         q['device_id'] = st['device_id']
+    if overwrite:
+        q['overwrite'] = 'true'   # newer-wins already decided (and the server copy kept in history/): RomM 5.5 says 409 otherwise
     r = api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (name, data)}, timeout=120)
     rec = st.setdefault('games', {}).setdefault(str(e['rid']), {})
-    rec.update(remote_id=(r or {}).get('id', rec.get('remote_id')), local=set_hash(files), at=time.time())
+    rec.update(remote_id=(r or {}).get('id', rec.get('remote_id')), remote_hash=(r or {}).get('content_hash'),
+               local=set_hash(files), at=time.time())
     log('pushed %s save for %s' % (slug, e['stem']))
     return True
+
+
+def remote_moved(s, rec, files, mode):
+    """Has RomM's newest save changed since this machine last synced it? RomM 5.5 replaces a save with the same file
+    name IN PLACE (same id, new bytes): every device uploads '<rom>.srm', so the id alone misses another device's
+    upload (2026-12-14 chain test). The content hash catches it."""
+    if s is None:
+        return False
+    if s['id'] != rec.get('remote_id'):
+        return True
+    ch = s.get('content_hash')
+    if not ch:
+        return False
+    if rec.get('remote_hash'):
+        return ch != rec['remote_hash']
+    if mode in ('ra', 'raw') and len(files) == 1 and set_hash(files) == rec.get('local'):
+        return md5(list(files.values())[0]) != ch     # older record: the server copy should still be our last one
+    return False
+
+
+def keep_remote(e, s):
+    """Copy RomM's current save into history/ before this machine's newer save replaces it in place."""
+    try:
+        data = api('GET', '/saves/%d/content' % s['id'], raw=True, timeout=60)
+        d = os.path.join(HIST, str(e['rid']), time.strftime('%Y%m%d-%H%M%S'))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'romm-%d-%s' % (s['id'], s.get('file_name') or 'save')), 'wb') as f:
+            f.write(data)
+    except Exception as ex:
+        log('history: could not keep RomM save %s: %s' % (s.get('id'), str(ex)[:120]))
 
 
 def reconcile(e, st, prefer_pull):
@@ -548,7 +581,7 @@ def reconcile(e, st, prefer_pull):
     files = local_files(e)
     lh = set_hash(files)
     local_changed = lh is not None and lh != rec.get('local')
-    remote_changed = s is not None and s['id'] != rec.get('remote_id')
+    remote_changed = remote_moved(s, rec, files, P[e['folder']][1])
     if remote_changed and not local_changed:
         pull(e, s, st)
     elif local_changed and not remote_changed:
@@ -564,7 +597,9 @@ def reconcile(e, st, prefer_pull):
         elif ts(s.get('updated_at')) > lt:
             pull(e, s, st)
         else:
-            push(e, st, files)
+            log('both changed, this machine\'s %s save is newer: RomM\'s copy kept in history, sending ours' % e['stem'])
+            keep_remote(e, s)
+            push(e, st, files, overwrite=True)
 
 
 # ---------------- memory cards ----------------

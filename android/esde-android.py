@@ -215,6 +215,17 @@ class Dev:
     def running(self, pkg):
         return bool(self.sh('pidof %s' % pkg).strip())
 
+    def in_use(self, pkg):
+        """Open on screen or in recents with a live activity, not just a cached process Android keeps around after the
+        player left (2026-12-14: a cached Eden process blocked Switch save sync for hours)."""
+        if not self.running(pkg):
+            return False
+        out = self.sh('dumpsys activity activities 2>/dev/null | grep -c "ActivityRecord{[^}]* %s/"' % pkg).strip()
+        try:
+            return int(out or 0) > 0
+        except ValueError:
+            return True
+
     def installed(self, pkg):
         return ('package:' + pkg) in self.sh('pm list packages %s' % pkg)
 
@@ -615,56 +626,93 @@ def dc_serial(d, path, st):
     return ser
 
 
+def srm_games(rm, d, st):
+    """Games with RetroArch-style saves on the device: copied by this tool, or placed by E-Vault / by hand (2026-12-14:
+    those were skipped, so an E-Vault game's .srm never synced through this tool)."""
+    games = {rid: g for rid, g in st.get('games', {}).items() if M['SAVE_CORE'].get(g.get('slug'))}
+    have = set(d.sh('for x in %s/*/; do ls -A "$x" 2>/dev/null | grep -q . && basename "$x"; done' % d.q(ROMS)).split())
+    slugs = [sl for sl in M['SAVE_CORE'] if M['SYSTEMS'].get(sl, sl).split('/')[0] in have]
+    if slugs:
+        for rid, g in device_games(rm, d, {}, slugs).items():
+            games.setdefault(rid, g)
+    return games
+
+
 def save_sync(rm, d, st, conf):
     """decksync reconcile for each game on the device whose system shares .srm saves."""
     hist = os.path.join(DATA, d.name, 'history')
     tree = d.sh('find %s -maxdepth 2 \\( -name "*.srm" -o -name "*.A1.bin" \\) 2>/dev/null' % RA_SAVES).splitlines()
     up = down = 0
-    for rid, g in st.get('games', {}).items():
-        core = M['SAVE_CORE'].get(g.get('slug'))
-        if not core:
-            continue
-        stem = os.path.splitext(os.path.basename(g['rel']))[0]
-        local_name = stem + '.srm'
-        if g.get('slug') == 'dc':
-            ser = dc_serial(d, '%s/%s/%s' % (ROMS, g['sys'], g['rel']), st)
-            if not ser:
-                continue
-            local_name = ser + '.A1.bin'
-        cands = pick_saves(tree, local_name, core)
-        local = max(cands, key=d.mtime) if cands else None
-        lb = d.read(local) if local else None
-        lh = hashlib.md5(lb).hexdigest() if lb else None
-        rec = st.setdefault('saves', {}).setdefault(rid, {})
+    errs = []
+    for rid, g in srm_games(rm, d, st).items():
         try:
-            rs = [s for s in rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or [] if s.get('file_name', '').lower().endswith('.srm')]
+            n_up, n_down = srm_sync_one(rm, d, st, conf, rid, g, tree, hist)
+            up += n_up; down += n_down
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 return 'RomM refused saves (pair again with save access)'
-            raise
-        s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
-        local_changed = lh is not None and lh != rec.get('local')
-        remote_changed = s is not None and s['id'] != rec.get('remote')
-        pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > d.mtime(local))
-        if pull:
-            data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
-            dest = local or '%s/%s/%s' % (RA_SAVES, CORE_DIR.get(core, ''), local_name)
-            if lb:
-                bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
-                os.makedirs(bd, exist_ok=True)
-                open(os.path.join(bd, local_name), 'wb').write(lb)
-            d.write(dest.replace('//', '/'), data, 'save from RomM')
-            rec.update(remote=s['id'], local=hashlib.md5(data).hexdigest(), at=time.time()); down += 1
-            log(d.name, 'save: took RomM\'s save for %s' % stem)
-        elif local_changed:
-            q = {'rom_id': rid, 'emulator': core, 'autocleanup': 'true', 'autocleanup_limit': 10}
-            if conf.get('device_id'):
-                q['device_id'] = conf['device_id']
-            if not d.dry:
-                r = rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (stem + '.srm', lb)}, timeout=120)
-                rec.update(remote=(r or {}).get('id', rec.get('remote')), local=lh, at=time.time()); up += 1
-            log(d.name, 'save: sent the %s save for %s' % (d.name, stem))
-    return '%d save(s) sent, %d taken' % (up, down)
+            errs.append('%s: HTTP %d' % (os.path.splitext(g['rel'])[0], e.code))
+        except Exception as ex:                    # one game's trouble never stops the others
+            errs.append('%s: %s' % (os.path.splitext(g['rel'])[0], str(ex)[:120]))
+    for x in errs:
+        log(d.name, 'save: ' + x)
+    return '%d save(s) sent, %d taken%s' % (up, down, (', %d problem(s)' % len(errs)) if errs else '')
+
+
+def srm_sync_one(rm, d, st, conf, rid, g, tree, hist):
+    core = M['SAVE_CORE'].get(g.get('slug'))
+    stem = os.path.splitext(os.path.basename(g['rel']))[0]
+    local_name = stem + '.srm'
+    if g.get('slug') == 'dc':
+        ser = dc_serial(d, '%s/%s/%s' % (ROMS, g['sys'], g['rel']), st)
+        if not ser:
+            return 0, 0
+        local_name = ser + '.A1.bin'
+    cands = pick_saves(tree, local_name, core)
+    local = max(cands, key=d.mtime) if cands else None
+    lb = d.read(local) if local else None
+    lh = hashlib.md5(lb).hexdigest() if lb else None
+    rec = st.setdefault('saves', {}).setdefault(rid, {})
+    rs = [s for s in rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or [] if s.get('file_name', '').lower().endswith('.srm')]
+    s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
+    local_changed = lh is not None and lh != rec.get('local')
+    # RomM 5.5 replaces '<rom>.srm' IN PLACE (same id, new bytes) when another device uploads it: compare the
+    # content hash too (an .srm's content_hash is its md5), not only the id (2026-12-14 chain test)
+    remote_changed = s is not None and (s['id'] != rec.get('remote') or
+                                        bool(s.get('content_hash')) and s['content_hash'] != rec.get('remote_hash', rec.get('local')))
+    pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > d.mtime(local))
+    if pull:
+        data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
+        dest = local or '%s/%s/%s' % (RA_SAVES, CORE_DIR.get(core, ''), local_name)
+        if lb:
+            bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
+            os.makedirs(bd, exist_ok=True)
+            open(os.path.join(bd, local_name), 'wb').write(lb)
+        d.write(dest.replace('//', '/'), data, 'save from RomM')
+        if not d.dry:
+            rec.update(remote=s['id'], remote_hash=hashlib.md5(data).hexdigest(), local=hashlib.md5(data).hexdigest(), at=time.time())
+        log(d.name, 'save: took RomM\'s save for %s' % stem)
+        return 0, 1
+    elif local_changed:
+        q = {'rom_id': rid, 'emulator': core, 'autocleanup': 'true', 'autocleanup_limit': 10}
+        if conf.get('device_id'):
+            q['device_id'] = conf['device_id']
+        if remote_changed:
+            # both changed and this device's save is newer: keep RomM's copy in history, then replace it
+            # (RomM answers 409 to a device that hasn't seen the server's latest copy unless told to overwrite)
+            q['overwrite'] = 'true'
+            old = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
+            bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
+            os.makedirs(bd, exist_ok=True)
+            open(os.path.join(bd, 'romm-%d-%s' % (s['id'], s.get('file_name') or local_name)), 'wb').write(old)
+            log(d.name, 'save: both changed, the %s copy of %s is newer: RomM\'s copy kept in history' % (d.name, stem))
+        if not d.dry:
+            r = rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (stem + '.srm', lb)}, timeout=120)
+            rec.update(remote=(r or {}).get('id', rec.get('remote')), remote_hash=(r or {}).get('content_hash') or lh,
+                       local=lh, at=time.time())
+        log(d.name, 'save: sent the %s save for %s' % (d.name, stem))
+        return 1, 0
+    return 0, 0
 
 
 # ---------------- standalone emulators (2026-12-14) ----------------
@@ -905,7 +953,7 @@ def gc_card_sync(rm, d, st, conf):
     """decksync card_sync for Dolphin's GCI folder: per save file, the newer side wins; the device copy is backed up."""
     if not d.installed('org.dolphinemu.dolphinemu'):
         return 'GameCube: Dolphin not installed'
-    if d.running('org.dolphinemu.dolphinemu'):
+    if d.in_use('org.dolphinemu.dolphinemu'):
         return 'GameCube: Dolphin is open, card left alone'
     cards = [x for x in (rm.api('GET', '/memory-cards?emulator=dolphin') or []) if x.get('slot', 1) == 1]
     card = sorted(cards, key=lambda x: x['id'])[0] if cards else None
@@ -963,7 +1011,7 @@ def emu_save_sync(rm, d, st, conf):
             continue
         if not root:
             out.append('%s: no %s folder yet' % (slug, info['emu'])); continue
-        if d.running(info['pkg']):
+        if d.in_use(info['pkg']):
             out.append('%s: %s is open, saves left alone' % (slug, info['emu'])); continue
         up = down = 0
         for rid, g in mine.items():
