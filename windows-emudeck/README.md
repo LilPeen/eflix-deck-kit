@@ -8,7 +8,7 @@ the Deck: only one side changed -> copy it; both changed -> newest wins, the los
 Install (WSL user, not root):
 1. `~/eflix-decksync/decksync.py` (copy of lib/decksync.py) + `glados-sync.sh`; `~/.config/eflix/decksync.conf` with `ROMM_URL=` and `WEB_URL=`.
 2. `paths.json` as above. `index_from_api` because `D:\Emulation\roms\<system>` are links to the RomM share that WSL can't follow.
-3. `python3 ~/eflix-decksync/decksync.py pair` -> the RomM owner approves the code (device "Steam Deck" name is decksync's default; rename it in RomM).
+3. `python3 ~/eflix-decksync/decksync.py pair` -> the RomM owner approves the code (decksync.conf DEVICE_NAME=GLaDOS EmuDeck, DEVICE_PLATFORM=Windows).
 4. cron: `*/15 * * * * ~/eflix-decksync/glados-sync.sh` (does nothing while any emulator runs on Windows).
 5. ES-DE: `CustomEventScripts` true in es_settings.xml; the two .bat files in `ES-DE\scripts\game-start` and `game-end`.
    ES-DE launches get the per-game hooks (needed for Wii / 3DS / PSP / Wii U archives); LaunchBox launches only get the

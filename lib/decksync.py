@@ -222,7 +222,8 @@ def pair():
     os.makedirs(D, exist_ok=True)
     req = urllib.request.Request(ROMM + '/auth/device/init', method='POST', headers=dict(UA, **{'Content-Type': 'application/json'}),
                                  data=json.dumps({'client_device_identifier': 'decksync-' + socket.gethostname(),
-                                                  'name': 'Steam Deck', 'client': 'eflix-decksync', 'platform': 'SteamOS',
+                                                  'name': ECONF.get('DEVICE_NAME', 'Steam Deck'), 'client': 'eflix-decksync',
+                                                  'platform': ECONF.get('DEVICE_PLATFORM', 'SteamOS'),
                                                   'client_version': '1.0', 'requested_scopes': SCOPES}).encode())
     d = json.load(urllib.request.urlopen(req, timeout=30))
     print('CODE %s  approve at %s%s (expires in %d min)' %
