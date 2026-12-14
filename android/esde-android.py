@@ -58,7 +58,8 @@ DISC_EXT = ('.cue', '.chd', '.gdi', '.ccd', '.cdi', '.pbp', '.rvz', '.gcz', '.wi
 CORE_DIR = {'snes9x': 'Snes9x', 'parallel_n64': 'ParaLLEl N64', 'mupen64plus_next': 'Mupen64Plus-Next',
             'genesis_plus_gx': 'Genesis Plus GX', 'pcsx_rearmed': 'PCSX-ReARMed', 'mgba': 'mGBA', 'gambatte': 'Gambatte',
             'fceumm': 'FCEUmm', 'picodrive': 'PicoDrive', 'mednafen_pce': 'Beetle PCE', 'stella2014': 'Stella 2014',
-            'mednafen_ngp': 'Beetle NeoPop', 'mednafen_wswan': 'Beetle WonderSwan', 'bluemsx': 'blueMSX'}
+            'mednafen_ngp': 'Beetle NeoPop', 'mednafen_wswan': 'Beetle WonderSwan', 'bluemsx': 'blueMSX', 'flycast': 'Flycast'}
+FLYCAST_OPT = SD + '/RetroArch/config/Flycast/Flycast.opt'
 
 
 # ---------------- the Deck kit's maps (one source) ----------------
@@ -73,7 +74,9 @@ def kit_maps():
     # decksync P: folder -> (RomM slug, 'ra'|'raw', {'core': ...}); .srm systems only (+ psx: PCSX ReARMed's .srm
     # is the same memory card decksync uploads from DuckStation)
     out['SAVE_CORE'] = {m.group(2): m.group(4) for m in re.finditer(
-        r"'([\w-]+)': \('([\w-]+)', '(ra|raw)', \{'core': '(\w+)'", ds) if m.group(3) == 'ra' or m.group(2) == 'psx'}
+        r"'([\w-]+)': \('([\w-]+)', '(ra|raw)', \{'core': '(\w+)'", ds) if m.group(3) == 'ra' or m.group(2) in ('psx', 'dc')}
+    # Dreamcast (decksync raw_path/dc_serial): RetroArch Flycast with one VMU per game, named after the disc's product
+    # number (IP.BIN 0x40), e.g. MK-51058.A1.bin; RomM keeps it as <rom>.srm tagged flycast
     return out
 
 
@@ -446,6 +449,11 @@ def retroarch(d, st):
         line = '%s = "%s"' % (k, v)
         s = re.sub(r'(?m)^%s = .*$' % k, line, s) if re.search(r'(?m)^%s = ' % k, s) else s.rstrip('\n') + '\n' + line + '\n'
     st['resume_set'] = st.get('resume_set') or time.strftime('%F')
+    fo = (d.read(FLYCAST_OPT) or b'').decode('utf-8', 'replace')
+    want = 'reicast_per_content_vmus = "VMU A1"'
+    if want not in fo:       # Deck kit.sh: one memory card per Dreamcast game, so its save can sync
+        fo = re.sub(r'(?m)^reicast_per_content_vmus = .*$', want, fo) if 'reicast_per_content_vmus' in fo else fo.rstrip('\n') + ('\n' if fo.strip() else '') + want + '\n'
+        d.write(FLYCAST_OPT, fo.encode(), 'Flycast per-game memory card')
     if s.encode() == raw:
         return 'RetroArch settings already set'
     if d.running(RA_PKG):
@@ -488,17 +496,44 @@ def bios(rm, d, plats):
     return '%d BIOS file(s) copied, %d name(s) added' % (got, names)
 
 
+def dc_serial(d, path, st):
+    """decksync dc_serial on the device: the disc's product number (first IP.BIN, 'SEGA SEGAKATANA ' + 0x40)."""
+    cache = st.setdefault('dcserial', {})
+    if path in cache:
+        return cache[path]
+    p = path
+    if p.lower().endswith('.m3u'):
+        first = [l.strip() for l in (d.read(p) or b'').decode(errors='replace').splitlines() if l.strip() and not l.startswith('#')]
+        p = os.path.join(os.path.dirname(p), first[0]) if first else p
+    if p.lower().endswith('.gdi'):
+        rows = [l.split() for l in (d.read(p) or b'').decode(errors='replace').splitlines()][1:]
+        t3 = [r for r in rows if len(r) >= 5 and r[0] == '3']
+        p = os.path.join(os.path.dirname(p), t3[0][4].strip('"')) if t3 else p
+    out = d.sh('o=$(grep -abo -m1 "SEGA SEGAKATANA " %s | head -1 | cut -d: -f1); [ -n "$o" ] && '
+               'dd if=%s bs=1 skip=$((o+64)) count=10 2>/dev/null' % (d.q(p), d.q(p)), timeout=300).strip()
+    ser = re.sub(r'[^A-Za-z0-9-]', '', out) or None
+    if ser:
+        cache[path] = ser
+    return ser
+
+
 def save_sync(rm, d, st, conf):
     """decksync reconcile for each game on the device whose system shares .srm saves."""
     hist = os.path.join(DATA, d.name, 'history')
-    tree = d.sh('find %s -maxdepth 2 -name "*.srm" 2>/dev/null' % RA_SAVES).splitlines()
+    tree = d.sh('find %s -maxdepth 2 \\( -name "*.srm" -o -name "*.A1.bin" \\) 2>/dev/null' % RA_SAVES).splitlines()
     up = down = 0
     for rid, g in st.get('games', {}).items():
         core = M['SAVE_CORE'].get(g.get('slug'))
         if not core:
             continue
         stem = os.path.splitext(os.path.basename(g['rel']))[0]
-        cands = [p for p in tree if os.path.basename(p) == stem + '.srm']
+        local_name = stem + '.srm'
+        if g.get('slug') == 'dc':
+            ser = dc_serial(d, '%s/%s/%s' % (ROMS, g['sys'], g['rel']), st)
+            if not ser:
+                continue
+            local_name = ser + '.A1.bin'
+        cands = [p for p in tree if os.path.basename(p) == local_name]
         local = max(cands, key=lambda p: int(d.sh('stat -c %%Y %s' % d.q(p)).strip() or 0)) if cands else None
         lb = d.read(local) if local else None
         lh = hashlib.md5(lb).hexdigest() if lb else None
@@ -515,11 +550,11 @@ def save_sync(rm, d, st, conf):
         pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > int(d.sh('stat -c %%Y %s' % d.q(local)).strip() or 0))
         if pull:
             data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
-            dest = local or '%s/%s/%s.srm' % (RA_SAVES, CORE_DIR.get(core, ''), stem)
+            dest = local or '%s/%s/%s' % (RA_SAVES, CORE_DIR.get(core, ''), local_name)
             if lb:
                 bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
                 os.makedirs(bd, exist_ok=True)
-                open(os.path.join(bd, stem + '.srm'), 'wb').write(lb)
+                open(os.path.join(bd, local_name), 'wb').write(lb)
             d.write(dest.replace('//', '/'), data, 'save from RomM')
             rec.update(remote=s['id'], local=hashlib.md5(data).hexdigest(), at=time.time()); down += 1
             log(d.name, 'save: took RomM\'s save for %s' % stem)
