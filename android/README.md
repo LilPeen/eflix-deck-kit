@@ -51,6 +51,7 @@ python3 android/esde-android.py run --device tablet
 
 - Close ES-DE on the device first, so it picks up the new lists (if it's open, games and saves still sync and the
   lists follow next time).
+- `--collection "My Deck"` copies another collection instead of "My Tablet", e.g. the same games as the Steam Deck.
 - Games over 1 GB ask first. Add `--big-ok` to say yes to all of them, or `--game <id>` for one more game by its
   RomM id. `--dry-run` shows what would happen without changing anything.
 - Then open ES-DE: your games are there with names, descriptions, covers, and an **On this Tablet** collection.

@@ -7,7 +7,7 @@ step every time it runs. It shares the kit's maps (SYSTEMS, M3U_OK, BIOS_NAMES f
 from lib/decksync.py), read from this checkout, so the Deck and the device always agree.
 
   esde-android.py pair   --device NAME --serial HOST:PORT --romm URL [--web URL]
-  esde-android.py run    --device NAME [--serial HOST:PORT] [--game ROM_ID ...] [--big-ok] [--theme] [--dry-run]
+  esde-android.py run    --device NAME [--serial HOST:PORT] [--game ROM_ID ...] [--big-ok] [--theme] [--collection NAME] [--dry-run]
   esde-android.py status --device NAME [--serial HOST:PORT]
 
 What `run` does (safe to repeat; every step checks first and only adds what's missing):
@@ -338,8 +338,8 @@ def gamelist_merge(s, games):
 
 
 # ---------------- run ----------------
-def want_games(rm, dev, extra):
-    names = ('my ' + dev.lower(), 'send to ' + dev.lower(), 'send to my ' + dev.lower())
+def want_games(rm, dev, extra, collection=None):
+    names = (collection.strip().lower(),) if collection else ('my ' + dev.lower(), 'send to ' + dev.lower(), 'send to my ' + dev.lower())
     ids = list(extra)
     try:
         cols = rm.api('GET', '/collections') or []
@@ -348,7 +348,7 @@ def want_games(rm, dev, extra):
         log(dev, 'collections: RomM said %d' % e.code)
     found = [c for c in cols if (c.get('name') or '').strip().lower() in names]
     if not found:
-        log(dev, 'no RomM collection "My %s" yet: make one on the E-Flix Games site and add games to it' % dev.title())
+        log(dev, 'no RomM collection "%s" yet: make one on the E-Flix Games site and add games to it' % (collection or 'My ' + dev.title()))
     for c in found:
         ids += c.get('rom_ids') or []
     return list(dict.fromkeys(int(i) for i in ids))
@@ -626,7 +626,7 @@ def run(a):
     plats = rm.api('GET', '/platforms') or []
     by_id = {p['id']: p for p in plats}
     placed = []
-    for rid in want_games(rm, a.device, a.game or []):
+    for rid in want_games(rm, a.device, a.game or [], a.collection):
         try:
             rom = rm.api('GET', '/roms/%d' % rid)
             rom['platform_fs_slug'] = (by_id.get(rom.get('platform_id')) or {}).get('fs_slug') or rom.get('platform_slug')
@@ -722,6 +722,7 @@ def main():
     r = sp.add_parser('run'); r.add_argument('--device', required=True); r.add_argument('--serial')
     r.add_argument('--game', type=int, action='append'); r.add_argument('--big-ok', action='store_true')
     r.add_argument('--dry-run', action='store_true')
+    r.add_argument('--collection', help='RomM collection to copy (default "My <Device>"), e.g. "My Deck" = same games as the Deck')
     r.add_argument('--theme', action='store_true', help="the Steam Deck's look: Canvas theme + E-FLIX splash")
     s = sp.add_parser('status'); s.add_argument('--device', required=True); s.add_argument('--serial')
     a = ap.parse_args()
