@@ -71,6 +71,9 @@ ES-DE to see it. Undo: ES-DE's menu › UI settings › Theme, or copy `es_setti
   also pass `--collection`).
 - Switch games need Eden with your own keys and firmware (Eden › Install keys / Install firmware, or copied in by the
   setup helper); ES-DE starts Switch games in Eden by default.
+- Snapdragon/Adreno devices (e.g. Galaxy Tab S9, Adreno 740): if a Switch game drops back to the home screen a few
+  seconds in, the stock graphics driver crashed. Eden › Settings › GPU Driver Manager › fetch the newest
+  **Mr. Purple Turnip** (Eden's recommended driver) and select it. Fixed Mario Kart 8 on the Tab S9 (2026-12-14).
 
 `python3 android/esde-android.py status --device tablet` shows what is installed, free space and the last run.
 
