@@ -399,6 +399,8 @@ def _boot_test(name, system):
         except ProcessLookupError:
             pass
         p.wait(timeout=20)
+        if name in FLATPAKS:      # flatpak apps run in their own systemd scope, outside our process group: killpg misses them
+            sh(['flatpak', 'kill', FLATPAKS[name][0]], timeout=20)
         out = ''
         try:
             out = (tmp / 'out.log').read_text(errors='ignore')
