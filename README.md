@@ -62,6 +62,7 @@ You can run it again any time. Every step checks what is already there and only 
 ## Extras
 
 - **2XKO** (free-to-play fighter): a separate guide and one-run setup at [LilPeen/2xko-steamdeck](https://github.com/LilPeen/2xko-steamdeck).
+- **Android tablet or phone (ES-DE without E-Mirror):** the same RomM games, BIOS names and save sync for ES-DE on Android, run from a computer over adb: [android/README.md](android/README.md).
 
 ## Undo
 

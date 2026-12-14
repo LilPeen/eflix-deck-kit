@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""E-Flix: ES-DE + RomM on an Android device WITHOUT E-Mirror (tablet, or any phone), run from a computer over adb.
+
+The Steam Deck kit (lib/esde-romm + lib/decksync.py) does this on the Deck itself; Android has no launch wrappers,
+so this tool runs on a computer that can reach the device with adb (USB, Wi-Fi or Tailscale) and brings the device in
+step every time it runs. It shares the kit's maps (SYSTEMS, M3U_OK, BIOS_NAMES from lib/esde-romm and the save tags
+from lib/decksync.py), read from this checkout, so the Deck and the device always agree.
+
+  esde-android.py pair   --device NAME --serial HOST:PORT --romm URL [--web URL]
+  esde-android.py run    --device NAME [--serial HOST:PORT] [--game ROM_ID ...] [--big-ok] [--dry-run]
+  esde-android.py status --device NAME [--serial HOST:PORT]
+
+What `run` does (safe to repeat; every step checks first and only adds what's missing):
+  1. Games: every game in your RomM collection "My <Device>" (e.g. "My Tablet"; also "Send to <device>") plus any
+     --game ids is copied to /sdcard/ROMs/<system>/ (ES-DE's folder layout). Games over 1 GB ask first (or --big-ok).
+     Multi-disc games get an .m3u where the system reads playlists. Nothing on the device is ever deleted.
+  2. ES-DE lists: name, description, details, cover and screenshot from RomM for those games, plus the custom
+     collection "On this <Device>". Skipped while ES-DE is open (it rewrites its files on exit).
+  3. BIOS: RomM's firmware files to RetroArch/system (missing ones only) and the names cores look for (BIOS_NAMES).
+  4. RetroArch: quit with Select+Start, menu with L3+R3, on-screen buttons hidden with a controller, and (once) "pick
+     up where you left off" (save + load state on close/start). Its config is backed up once (*.bak-eflix).
+  5. Saves: RetroArch battery saves (.srm) sync with RomM exactly like decksync (same core tags, so the Deck, the TV,
+     the browser and this device share one save). Both changed: the newer wins. The device copy is always backed up
+     first (on this computer: ~/.local/share/eflix-android/<device>/history/).
+
+The difference from the Deck / E-Mirror: there is no "download when you start it" (Android ES-DE can't run a script
+before a game). Pick games on the E-Flix Games site (collection "My Tablet") and run this; or use E-Mirror.
+
+The RomM sign-in is a device pairing the RomM owner approves (`pair` shows a code + link). Its token is kept in
+~/.config/eflix-android/<device>.token (mode 600; override the folder with ESDE_ANDROID_SECRETS) and never printed.
+"""
+import argparse, ast, hashlib, html, io, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, \
+    urllib.parse, urllib.request, uuid, zipfile
+from datetime import datetime, timezone
+
+KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONF_DIR = os.path.expanduser('~/.config/eflix-android')
+SECRETS = os.environ.get('ESDE_ANDROID_SECRETS', CONF_DIR)
+DATA = os.path.expanduser('~/.local/share/eflix-android')
+UA = {'User-Agent': 'eflix-esde-android/1.0'}
+SCOPES = ['roms.read', 'platforms.read', 'assets.read', 'assets.write', 'firmware.read', 'collections.read', 'me.read',
+          'devices.read', 'devices.write']
+SD = '/sdcard'
+ROMS = SD + '/ROMs'
+ESDE = SD + '/ES-DE'
+RA_PKG = 'com.retroarch.aarch64'
+RA_CFG = SD + '/Android/data/%s/files/retroarch.cfg' % RA_PKG
+RA_SAVES = SD + '/RetroArch/saves'
+RA_SYSTEM = SD + '/RetroArch/system'
+BIG = 1 << 30
+CLOUD_MARK = '☁ '
+SAVE_MARK = '\U0001F4BE '
+DISC_EXT = ('.cue', '.chd', '.gdi', '.ccd', '.cdi', '.pbp', '.rvz', '.gcz', '.wia', '.wbfs', '.ciso', '.gcm')
+# folder per core (RetroArch "sort saves by core"): where a save from RomM goes when the device has none yet
+CORE_DIR = {'snes9x': 'Snes9x', 'parallel_n64': 'ParaLLEl N64', 'mupen64plus_next': 'Mupen64Plus-Next',
+            'genesis_plus_gx': 'Genesis Plus GX', 'pcsx_rearmed': 'PCSX-ReARMed', 'mgba': 'mGBA', 'gambatte': 'Gambatte',
+            'fceumm': 'FCEUmm', 'picodrive': 'PicoDrive', 'mednafen_pce': 'Beetle PCE', 'stella2014': 'Stella 2014',
+            'mednafen_ngp': 'Beetle NeoPop', 'mednafen_wswan': 'Beetle WonderSwan', 'bluemsx': 'blueMSX'}
+
+
+# ---------------- the Deck kit's maps (one source) ----------------
+def kit_maps():
+    src = open(os.path.join(KIT, 'lib', 'esde-romm'), encoding='utf-8').read()
+    out = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and \
+                node.targets[0].id in ('SYSTEMS', 'M3U_OK', 'BIOS_NAMES'):
+            out[node.targets[0].id] = ast.literal_eval(node.value)
+    ds = open(os.path.join(KIT, 'lib', 'decksync.py'), encoding='utf-8').read()
+    # decksync P: folder -> (RomM slug, 'ra'|'raw', {'core': ...}); .srm systems only (+ psx: PCSX ReARMed's .srm
+    # is the same memory card decksync uploads from DuckStation)
+    out['SAVE_CORE'] = {m.group(2): m.group(4) for m in re.finditer(
+        r"'([\w-]+)': \('([\w-]+)', '(ra|raw)', \{'core': '(\w+)'", ds) if m.group(3) == 'ra' or m.group(2) == 'psx'}
+    return out
+
+
+M = kit_maps()
+
+
+def log(dev, msg):
+    line = '%s %s' % (time.strftime('%F %T'), msg)
+    print(line, flush=True)
+    try:
+        os.makedirs(os.path.join(DATA, dev), exist_ok=True)
+        with open(os.path.join(DATA, dev, 'esde-android.log'), 'a') as f:
+            f.write(line + '\n')
+    except OSError:
+        pass
+
+
+def load(p, d):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return d
+
+
+def save_json(p, data):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + '.tmp', 'w') as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(p + '.tmp', p)
+
+
+# ---------------- device (adb) ----------------
+class Dev:
+    def __init__(self, name, serial, dry):
+        self.name, self.serial, self.dry = name, serial, dry
+        self.adb = shutil.which('adb') or '/opt/android-sdk/platform-tools/adb'
+
+    def run(self, *a, data=None, timeout=600):
+        return subprocess.run([self.adb, '-s', self.serial] + list(a), input=data, capture_output=True, timeout=timeout)
+
+    def sh(self, cmd, timeout=120):
+        r = self.run('shell', cmd, timeout=timeout)
+        return r.stdout.decode('utf-8', 'replace')
+
+    def q(self, p):
+        return "'" + p.replace("'", "'\\''") + "'"
+
+    def exists(self, p):
+        return self.sh('[ -e %s ] && echo y' % self.q(p)).strip() == 'y'
+
+    def read(self, p):
+        r = self.run('exec-out', 'cat ' + self.q(p))
+        return r.stdout if r.returncode == 0 and not self.sh('[ -f %s ] || echo n' % self.q(p)).strip() else None
+
+    def write(self, p, data, what=''):
+        if self.dry:
+            log(self.name, 'dry-run: would write %s (%d bytes) %s' % (p, len(data), what))
+            return
+        with tempfile.NamedTemporaryFile(delete=False) as f:
+            f.write(data)
+        try:
+            self.sh('mkdir -p %s' % self.q(os.path.dirname(p)))
+            r = self.run('push', f.name, p + '.eflix-tmp')
+            if r.returncode != 0:
+                raise RuntimeError('push failed: ' + r.stderr.decode(errors='replace')[-200:])
+            self.sh('mv -f %s %s' % (self.q(p + '.eflix-tmp'), self.q(p)))
+        finally:
+            os.unlink(f.name)
+
+    def push_path(self, local, remote):
+        if self.dry:
+            log(self.name, 'dry-run: would copy %s to %s' % (os.path.basename(local), remote))
+            return
+        self.sh('mkdir -p %s' % self.q(os.path.dirname(remote)))
+        r = self.run('push', local, remote, timeout=7200)
+        if r.returncode != 0:
+            raise RuntimeError('push failed: ' + r.stderr.decode(errors='replace')[-200:])
+
+    def free(self):
+        try:
+            return int(self.sh("df -k /sdcard | tail -1 | awk '{print $4}'").strip()) * 1024
+        except ValueError:
+            return 0
+
+    def running(self, pkg):
+        return bool(self.sh('pidof %s' % pkg).strip())
+
+    def installed(self, pkg):
+        return ('package:' + pkg) in self.sh('pm list packages %s' % pkg)
+
+    def ls(self, d):
+        out = self.sh('ls -1a %s 2>/dev/null' % self.q(d))
+        return [x for x in out.splitlines() if x and x not in ('.', '..')]
+
+
+# ---------------- RomM ----------------
+class Romm:
+    def __init__(self, conf, dev):
+        self.url = conf['romm'].rstrip('/')
+        self.web = conf.get('web', self.url[:-4] if self.url.endswith('/api') else self.url).rstrip('/')
+        self.tokf = os.path.join(SECRETS, '%s.token' % dev)
+
+    def token(self):
+        return open(self.tokf).read().strip()
+
+    def api(self, method, path, body=None, form=None, raw=False, timeout=60):
+        h = dict(UA, Authorization='Bearer ' + self.token())
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode(); h['Content-Type'] = 'application/json'
+        if form is not None:
+            b = uuid.uuid4().hex
+            data = b''.join(('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: '
+                             'application/octet-stream\r\n\r\n' % (b, n, fn)).encode() + c + b'\r\n'
+                            for n, (fn, c) in form.items()) + ('--%s--\r\n' % b).encode()
+            h['Content-Type'] = 'multipart/form-data; boundary=' + b
+        r = urllib.request.urlopen(urllib.request.Request(self.url + path, data=data, method=method, headers=h), timeout=timeout)
+        out = r.read()
+        return out if raw else (json.loads(out) if out else None)
+
+    def download(self, path, dest, total, progress=True):
+        req = urllib.request.Request(self.url + path, headers=dict(UA, Authorization='Bearer ' + self.token()))
+        done, t0 = 0, time.time()
+        with urllib.request.urlopen(req, timeout=120) as r, open(dest, 'wb') as f:
+            while True:
+                b = r.read(4 << 20)
+                if not b:
+                    break
+                f.write(b); done += len(b)
+                if progress and total:
+                    print('\r  %3d%%  %s of %s' % (done * 100 // total, gb(done), gb(total)), end='', flush=True)
+        if progress and total:
+            print('  (%.0f MB/s)' % (done / 1e6 / max(0.5, time.time() - t0)))
+
+
+def gb(n):
+    return '%.1f GB' % (n / 1e9) if n >= 1e9 else '%d MB' % max(1, n / 1e6)
+
+
+def ts(s):
+    try:
+        d = datetime.fromisoformat(s.replace('Z', '+00:00'))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, AttributeError, TypeError):
+        return 0.0
+
+
+# ---------------- pair ----------------
+def pair(a):
+    conf = {'romm': a.romm.rstrip('/'), 'serial': a.serial}
+    if a.web:
+        conf['web'] = a.web.rstrip('/')
+    if not conf['romm'].endswith('/api'):
+        conf['romm'] += '/api'
+    rm = Romm(conf, a.device)
+    req = urllib.request.Request(rm.url + '/auth/device/init', method='POST', headers=dict(UA, **{'Content-Type': 'application/json'}),
+                                 data=json.dumps({'client_device_identifier': 'esde-android-' + a.device + '-' + socket.gethostname(),
+                                                  'name': 'ES-DE ' + a.device.title(), 'client': 'eflix-esde-android',
+                                                  'platform': 'Android', 'client_version': '1.0', 'requested_scopes': SCOPES}).encode())
+    d = json.load(urllib.request.urlopen(req, timeout=30))
+    print('CODE %s  approve at %s%s (expires in %d min)' % (d['user_code'], rm.web, d['verification_path_complete'], d['expires_in'] // 60), flush=True)
+    end = time.time() + d['expires_in']
+    while time.time() < end:
+        time.sleep(max(5, d.get('interval', 5)))
+        try:
+            t = json.load(urllib.request.urlopen(urllib.request.Request(
+                rm.url + '/auth/device/token', method='POST', headers=dict(UA, **{'Content-Type': 'application/json'}),
+                data=json.dumps({'device_code': d['device_code']}).encode()), timeout=30))
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 428, 429):
+                continue
+            raise
+        tok = t.get('access_token') or t.get('token') or t.get('raw_token')
+        if not tok:
+            continue
+        os.makedirs(SECRETS, mode=0o700, exist_ok=True)
+        fd = os.open(rm.tokf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, tok.encode()); os.close(fd)
+        conf['device_id'] = t.get('device_id') or (t.get('device') or {}).get('id')
+        save_json(os.path.join(CONF_DIR, a.device + '.json'), conf)
+        print('PAIRED (token saved, %d characters)' % len(tok))
+        return
+    print('EXPIRED: code not approved in time')
+
+
+# ---------------- gamelists ----------------
+GL_EMPTY = '<?xml version="1.0"?>\n<gameList>\n</gameList>\n'
+
+
+def esc(s):
+    return html.escape(s, quote=False)
+
+
+def gl_norm(s):
+    s = re.sub(r'<gameList\s*/>', '<gameList>\n</gameList>', s or '')
+    return s if '</gameList>' in s else (s.rstrip('\n') + '\n<gameList>\n</gameList>\n' if s.strip() else GL_EMPTY)
+
+
+def meta_tags(it):
+    m = it.get('metadatum') or {}
+    out = {}
+    d = m.get('first_release_date')
+    if d:
+        try:
+            out['releasedate'] = time.strftime('%Y%m%dT000000', time.gmtime(d / 1000 if d > 1e11 else d))
+        except (OverflowError, OSError, ValueError):
+            pass
+    comp = m.get('companies') or []
+    if comp:
+        out['developer'] = comp[0]
+    if len(comp) > 1:
+        out['publisher'] = comp[1]
+    if m.get('genres'):
+        out['genre'] = ', '.join(m['genres'][:2])
+    if m.get('player_count'):
+        out['players'] = str(m['player_count'])
+    return out
+
+
+def gamelist_merge(s, games):
+    """games = {rel: {'name', 'desc', 'meta', 'save'}}. New entries are added; existing ones only get missing tags and
+    the save line at the top of the description. Everything ES-DE (or you) wrote stays."""
+    s = gl_norm(s)
+    seen, parts, last, changed = set(), [], 0, 0
+    for m in re.finditer(r'<game>(.*?)</game>', s, re.S):
+        body0 = body = m.group(1)
+        pm = re.search(r'<path>\./([^<]*)</path>', body)
+        rel = html.unescape(pm.group(1)) if pm else None
+        if rel not in games:
+            continue
+        seen.add(rel)
+        g = games[rel]
+        for tag, val in [('name', g.get('name'))] + list((g.get('meta') or {}).items()):
+            if val and '<%s>' % tag not in body:
+                body = body.rstrip('\n\t') + '\n\t\t<%s>%s</%s>\n\t' % (tag, esc(val), tag)
+        dm = re.search(r'<desc>(.*?)</desc>', body, re.S)
+        old = html.unescape(dm.group(1)) if dm else ''
+        rest = re.sub(r'^(' + re.escape(SAVE_MARK) + '|' + re.escape(CLOUD_MARK) + r')[^\n]*\n*', '', old) or g.get('desc') or ''
+        want = (SAVE_MARK + g['save'] + ('\n\n' + rest if rest else '')) if g.get('save') else rest
+        if want and want != old:
+            tag = '<desc>%s</desc>' % esc(want)
+            body = body.replace(dm.group(0), tag, 1) if dm else body.rstrip('\n\t') + '\n\t\t' + tag + '\n\t'
+        if body != body0:
+            parts.append(s[last:m.start(1)] + body); last = m.end(1); changed += 1
+    s = ''.join(parts) + s[last:]
+    add = []
+    for rel, g in games.items():
+        if rel in seen:
+            continue
+        x = '\t<game>\n\t\t<path>./%s</path>\n\t\t<name>%s</name>\n' % (esc(rel), esc(g.get('name') or os.path.splitext(rel)[0]))
+        d = ((SAVE_MARK + g['save'] + '\n\n') if g.get('save') else '') + (g.get('desc') or '')
+        if d.strip():
+            x += '\t\t<desc>%s</desc>\n' % esc(d.strip())
+        for tag, val in (g.get('meta') or {}).items():
+            if val:
+                x += '\t\t<%s>%s</%s>\n' % (tag, esc(val), tag)
+        add.append(x + '\t</game>\n')
+    if add:
+        i = s.index('</gameList>')
+        s = s[:i] + ''.join(add) + s[i:]
+    return s, changed + len(add)
+
+
+# ---------------- run ----------------
+def want_games(rm, dev, extra):
+    names = ('my ' + dev.lower(), 'send to ' + dev.lower(), 'send to my ' + dev.lower())
+    ids = list(extra)
+    try:
+        cols = rm.api('GET', '/collections') or []
+    except urllib.error.HTTPError as e:
+        cols = []
+        log(dev, 'collections: RomM said %d' % e.code)
+    found = [c for c in cols if (c.get('name') or '').strip().lower() in names]
+    if not found:
+        log(dev, 'no RomM collection "My %s" yet: make one on the E-Flix Games site and add games to it' % dev.title())
+    for c in found:
+        ids += c.get('rom_ids') or []
+    return list(dict.fromkeys(int(i) for i in ids))
+
+
+def copy_game(rm, d, a, rom, st):
+    """One game onto the device. Returns (system, rel path of the file ES-DE lists) or None."""
+    folder = M['SYSTEMS'].get(rom.get('platform_fs_slug') or rom.get('platform_slug'))
+    if not folder:
+        log(d.name, 'skip %s: %s isn\'t a system ES-DE runs here' % (rom.get('name'), rom.get('platform_slug')))
+        return None
+    folder = folder.split('/')[0]
+    fs = rom['fs_name']
+    multi = bool(rom.get('has_multiple_files'))
+    rel = (fs + '.m3u') if multi and folder in M['M3U_OK'] else fs
+    have = st.setdefault('games', {}).get(str(rom['id']))
+    if have and d.exists('%s/%s/%s' % (ROMS, folder, have['rel'])):
+        return folder, have['rel']
+    if d.exists('%s/%s/%s' % (ROMS, folder, fs)) and not multi:
+        st['games'][str(rom['id'])] = {'sys': folder, 'rel': fs, 'slug': rom.get('platform_slug')}
+        return folder, fs
+    size = rom.get('fs_size_bytes') or 0
+    if size > BIG and not a.big_ok:
+        if not sys.stdin.isatty():
+            log(d.name, 'skip %s (%s): over 1 GB, run again with --big-ok' % (rom.get('name'), gb(size)))
+            return None
+        if input('%s is %s. Copy it to the %s? [y/N] ' % (rom.get('name'), gb(size), d.name)).strip().lower() != 'y':
+            return None
+    if d.free() - size < 3e9:
+        log(d.name, 'skip %s: not enough free space on the device (%s)' % (rom.get('name'), gb(size)))
+        return None
+    log(d.name, 'copying %s (%s) to %s' % (rom.get('name'), gb(size), folder))
+    with tempfile.TemporaryDirectory(prefix='esde-android-') as tmp:
+        dl = os.path.join(tmp, fs + ('.zip' if multi else ''))
+        if not a.dry_run:
+            rm.download('/roms/%d/content/%s' % (rom['id'], urllib.parse.quote(fs)), dl, size)
+        if multi:
+            out = os.path.join(tmp, fs)
+            if not a.dry_run:
+                with zipfile.ZipFile(dl) as z:
+                    root = os.path.realpath(out) + os.sep
+                    for n in z.namelist():
+                        if not os.path.realpath(os.path.join(out, n)).startswith(root):
+                            raise RuntimeError('bad zip entry')
+                    z.extractall(out)
+                os.unlink(dl)
+            d.push_path(out, '%s/%s/%s' % (ROMS, folder, fs))
+            if rel.endswith('.m3u') and not a.dry_run:
+                discs = sorted(os.path.relpath(os.path.join(dp, f), os.path.join(tmp))
+                               for dp, _, fl in os.walk(out) for f in fl if f.lower().endswith(DISC_EXT)) or \
+                    sorted(os.path.relpath(os.path.join(dp, f), tmp) for dp, _, fl in os.walk(out) for f in fl if f.lower().endswith('.iso'))
+                d.write('%s/%s/%s' % (ROMS, folder, rel), ''.join(x + '\n' for x in discs).encode())
+                d.write('%s/%s/%s/noload.txt' % (ROMS, folder, fs), b'')      # ES-DE lists the .m3u, not the folder too
+            elif not rel.endswith('.m3u'):
+                rel = fs
+        else:
+            d.push_path(dl, '%s/%s/%s' % (ROMS, folder, fs))
+    if not a.dry_run:
+        st['games'][str(rom['id'])] = {'sys': folder, 'rel': rel, 'slug': rom.get('platform_slug')}
+    return folder, rel
+
+
+def media(rm, d, folder, rel, rom):
+    stem = os.path.splitext(rel)[0]
+    for kind, path in (('covers', rom.get('path_cover_large') or rom.get('path_cover_small')),
+                       ('screenshots', (rom.get('merged_screenshots') or [None])[0])):
+        if not path or not str(path).startswith('/'):
+            continue
+        base = '%s/downloaded_media/%s/%s/%s' % (ESDE, folder, kind, stem)
+        if any(d.exists(base + e) for e in ('.png', '.jpg')):
+            continue
+        try:
+            u = rm.url[:-4] + path.split('?')[0] if rm.url.endswith('/api') else rm.url + path.split('?')[0]
+            b = urllib.request.urlopen(urllib.request.Request(urllib.parse.quote(u, safe=':/'),
+                                                              headers=dict(UA, Authorization='Bearer ' + rm.token())), timeout=30).read()
+            ext = '.jpg' if b[:3] == b'\xff\xd8\xff' else '.png' if b[:4] == b'\x89PNG' else None
+            if ext:
+                d.write(base + ext, b)
+        except Exception as ex:
+            log(d.name, 'picture for %s: %s' % (stem, str(ex)[:100]))
+
+
+def retroarch(d, st):
+    if not d.installed(RA_PKG):
+        return 'RetroArch (com.retroarch.aarch64) not installed'
+    raw = d.read(RA_CFG)
+    if raw is None:
+        return 'RetroArch has no config yet: open it once'
+    s = raw.decode('utf-8', 'replace')
+    keys = [('input_quit_gamepad_combo', '4'), ('quit_press_twice', 'false'), ('input_menu_toggle_gamepad_combo', '2'),
+            ('input_overlay_hide_when_gamepad_connected', 'true')]
+    if not st.get('resume_set'):
+        keys += [('savestate_auto_save', 'true'), ('savestate_auto_load', 'true')]
+    for k, v in keys:
+        line = '%s = "%s"' % (k, v)
+        s = re.sub(r'(?m)^%s = .*$' % k, line, s) if re.search(r'(?m)^%s = ' % k, s) else s.rstrip('\n') + '\n' + line + '\n'
+    st['resume_set'] = st.get('resume_set') or time.strftime('%F')
+    if s.encode() == raw:
+        return 'RetroArch settings already set'
+    if d.running(RA_PKG):
+        return 'RetroArch is open: settings next time'
+    if not d.exists(RA_CFG + '.bak-eflix') and not d.dry:
+        d.sh('cp -p %s %s' % (d.q(RA_CFG), d.q(RA_CFG + '.bak-eflix')))
+    d.write(RA_CFG, s.encode(), 'RetroArch settings')
+    return 'RetroArch settings set (backup retroarch.cfg.bak-eflix)'
+
+
+def bios(rm, d, plats):
+    got, names = 0, 0
+    have = set(d.ls(RA_SYSTEM))
+    md5s = {}
+    for p in plats:
+        if p.get('fs_slug') not in M['SYSTEMS'] or not p.get('firmware_count', 1):
+            continue
+        try:
+            fw = rm.api('GET', '/firmware?platform_id=%d' % p['id']) or []
+        except urllib.error.HTTPError:
+            continue
+        for f in fw:
+            n = f.get('file_name') or ''
+            if not n or '/' in n or (f.get('file_size_bytes') or 0) > 64 << 20:
+                continue
+            if f.get('md5_hash'):
+                md5s[f['md5_hash'].lower()] = n
+            if n in have:
+                continue
+            b = rm.api('GET', '/firmware/%d/content/%s' % (f['id'], urllib.parse.quote(n)), raw=True)
+            md5s[hashlib.md5(b).hexdigest()] = n
+            d.write('%s/%s' % (RA_SYSTEM, n), b, 'BIOS'); got += 1; have.add(n)
+    for md5, want in M['BIOS_NAMES'].items():
+        src = md5s.get(md5)
+        if not src:
+            continue
+        for n in want:
+            if n not in have and not d.dry:
+                d.sh('cp -n %s %s' % (d.q(RA_SYSTEM + '/' + src), d.q(RA_SYSTEM + '/' + n))); names += 1; have.add(n)
+    return '%d BIOS file(s) copied, %d name(s) added' % (got, names)
+
+
+def save_sync(rm, d, st, conf):
+    """decksync reconcile for each game on the device whose system shares .srm saves."""
+    hist = os.path.join(DATA, d.name, 'history')
+    tree = d.sh('find %s -maxdepth 2 -name "*.srm" 2>/dev/null' % RA_SAVES).splitlines()
+    up = down = 0
+    for rid, g in st.get('games', {}).items():
+        core = M['SAVE_CORE'].get(g.get('slug'))
+        if not core:
+            continue
+        stem = os.path.splitext(os.path.basename(g['rel']))[0]
+        cands = [p for p in tree if os.path.basename(p) == stem + '.srm']
+        local = max(cands, key=lambda p: int(d.sh('stat -c %%Y %s' % d.q(p)).strip() or 0)) if cands else None
+        lb = d.read(local) if local else None
+        lh = hashlib.md5(lb).hexdigest() if lb else None
+        rec = st.setdefault('saves', {}).setdefault(rid, {})
+        try:
+            rs = [s for s in rm.api('GET', '/saves?rom_id=%s' % rid, timeout=15) or [] if s.get('file_name', '').lower().endswith('.srm')]
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return 'RomM refused saves (pair again with save access)'
+            raise
+        s = max(rs, key=lambda x: ts(x.get('updated_at'))) if rs else None
+        local_changed = lh is not None and lh != rec.get('local')
+        remote_changed = s is not None and s['id'] != rec.get('remote')
+        pull = remote_changed and (not local_changed or ts(s.get('updated_at')) > int(d.sh('stat -c %%Y %s' % d.q(local)).strip() or 0))
+        if pull:
+            data = rm.api('GET', '/saves/%d/content' % s['id'], raw=True)
+            dest = local or '%s/%s/%s.srm' % (RA_SAVES, CORE_DIR.get(core, ''), stem)
+            if lb:
+                bd = os.path.join(hist, rid, time.strftime('%Y%m%d-%H%M%S'))
+                os.makedirs(bd, exist_ok=True)
+                open(os.path.join(bd, stem + '.srm'), 'wb').write(lb)
+            d.write(dest.replace('//', '/'), data, 'save from RomM')
+            rec.update(remote=s['id'], local=hashlib.md5(data).hexdigest(), at=time.time()); down += 1
+            log(d.name, 'save: took RomM\'s save for %s' % stem)
+        elif local_changed:
+            q = {'rom_id': rid, 'emulator': core, 'autocleanup': 'true', 'autocleanup_limit': 10}
+            if conf.get('device_id'):
+                q['device_id'] = conf['device_id']
+            if not d.dry:
+                r = rm.api('POST', '/saves?' + urllib.parse.urlencode(q), form={'saveFile': (stem + '.srm', lb)}, timeout=120)
+                rec.update(remote=(r or {}).get('id', rec.get('remote')), local=lh, at=time.time()); up += 1
+            log(d.name, 'save: sent the %s save for %s' % (d.name, stem))
+    return '%d save(s) sent, %d taken' % (up, down)
+
+
+def run(a):
+    conf = load(os.path.join(CONF_DIR, a.device + '.json'), None)
+    if not conf:
+        sys.exit('not paired: run pair first')
+    serial = a.serial or conf.get('serial')
+    d = Dev(a.device, serial, a.dry_run)
+    if 'device' not in d.run('get-state').stdout.decode():
+        sys.exit('adb can\'t reach %s (%s): turn on Wireless debugging / connect it first' % (a.device, serial))
+    rm = Romm(conf, a.device)
+    stf = os.path.join(DATA, a.device, 'state.json')
+    st = load(stf, {})
+    if not d.installed('org.es_de.frontend'):
+        log(a.device, 'ES-DE is not installed on the device')
+    elif not d.exists(ESDE + '/settings/es_settings.xml'):
+        log(a.device, 'ES-DE hasn\'t had its first start yet (pick ES-DE + ROMs folders in it), lists skipped')
+    plats = rm.api('GET', '/platforms') or []
+    by_id = {p['id']: p for p in plats}
+    placed = []
+    for rid in want_games(rm, a.device, a.game or []):
+        try:
+            rom = rm.api('GET', '/roms/%d' % rid)
+            rom['platform_fs_slug'] = (by_id.get(rom.get('platform_id')) or {}).get('fs_slug') or rom.get('platform_slug')
+            r = copy_game(rm, d, a, rom, st)
+            if r:
+                placed.append((r[0], r[1], rom))
+        except Exception as ex:
+            log(a.device, 'game %s: %s' % (rid, str(ex)[:200]))
+        if not a.dry_run:
+            save_json(stf, st)
+    log(a.device, retroarch(d, st))
+    try:
+        log(a.device, bios(rm, d, plats))
+    except Exception as ex:
+        log(a.device, 'BIOS: %s' % str(ex)[:200])
+    try:
+        log(a.device, save_sync(rm, d, st, conf))
+    except Exception as ex:
+        log(a.device, 'saves: %s' % str(ex)[:200])
+    if d.exists(ESDE + '/settings/es_settings.xml'):
+        if d.running('org.es_de.frontend'):
+            log(a.device, 'ES-DE is open: its lists update on the next run (close ES-DE first)')
+        else:
+            lines = {}
+            when = lambda t: time.strftime('%b %-d, %Y %-I:%M %p', time.localtime(t))
+            per = {}
+            for folder, rel, rom in placed:
+                rec = st.get('saves', {}).get(str(rom['id'])) or {}
+                per.setdefault(folder, {})[rel] = {
+                    'name': rom.get('name') or rel, 'desc': rom.get('summary') or '', 'meta': meta_tags(rom),
+                    'save': ('Save backed up to E-Flix Games · %s' % when(rec['at'])) if rec.get('remote') and rec.get('at') else ''}
+                media(rm, d, folder, rel, rom)
+                lines.setdefault('%ROMPATH%/' + folder + '/' + rel, 1)
+            for folder, games in per.items():
+                gp = '%s/gamelists/%s/gamelist.xml' % (ESDE, folder)
+                old = d.read(gp)
+                new, n = gamelist_merge(old.decode('utf-8', 'replace') if old else '', games)
+                if n:
+                    if old and not d.exists(gp + '.bak-eflix'):
+                        d.write(gp + '.bak-eflix', old)
+                    d.write(gp, new.encode(), 'list %s' % folder)
+            coll = 'On this %s' % a.device.title()
+            cf = '%s/collections/custom-%s.cfg' % (ESDE, coll)
+            cur = (d.read(cf) or b'').decode('utf-8', 'replace').split('\n')
+            allc = sorted(set(x for x in cur if x.strip()) | set(lines), key=str.lower)
+            d.write(cf, ''.join(x + '\n' for x in allc).encode(), 'collection')
+            sp = ESDE + '/settings/es_settings.xml'
+            x = (d.read(sp) or b'').decode('utf-8', 'replace')
+            m = re.search(r'<string name="CollectionSystemsCustom" value="([^"]*)" />', x)
+            names = [n for n in (m.group(1).split(',') if m else []) if n]
+            if coll not in names:
+                names.insert(0, coll)
+                y = x.replace(m.group(0), '<string name="CollectionSystemsCustom" value="%s" />' % ','.join(names)) if m else \
+                    x.replace('</config>', '<string name="CollectionSystemsCustom" value="%s" />\n</config>' % coll) if '</config>' in x else \
+                    x + '<string name="CollectionSystemsCustom" value="%s" />\n' % coll
+                if not d.exists(sp + '.bak-eflix'):
+                    d.write(sp + '.bak-eflix', x.encode())
+                d.write(sp, y.encode(), 'ES-DE collection setting')
+    if not a.dry_run:
+        st['last_run'] = time.strftime('%F %T')
+        save_json(stf, st)
+    log(a.device, 'done: %d game(s) on the device from RomM' % len(st.get('games', {})))
+
+
+def status(a):
+    conf = load(os.path.join(CONF_DIR, a.device + '.json'), {})
+    serial = a.serial or conf.get('serial')
+    print('paired:', bool(conf) and os.path.exists(os.path.join(SECRETS, a.device + '.token')))
+    st = load(os.path.join(DATA, a.device, 'state.json'), {})
+    print('games copied by this tool:', len(st.get('games', {})), '| last run:', st.get('last_run', 'never'))
+    if serial:
+        d = Dev(a.device, serial, True)
+        if 'device' in d.run('get-state').stdout.decode():
+            for pkg in ('org.es_de.frontend', RA_PKG):
+                print('%s installed: %s' % (pkg, d.installed(pkg)))
+            print('ES-DE first start done:', d.exists(ESDE + '/settings/es_settings.xml'))
+            print('free space:', gb(d.free()))
+        else:
+            print('device not reachable over adb')
+    print('kit maps:', len(M['SYSTEMS']), 'systems,', len(M['BIOS_NAMES']), 'BIOS checksums,', len(M['SAVE_CORE']), 'save systems')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest='cmd', required=True)
+    p = sp.add_parser('pair'); p.add_argument('--device', required=True); p.add_argument('--serial', required=True)
+    p.add_argument('--romm', required=True, help='RomM address, e.g. https://games.example.com/api'); p.add_argument('--web')
+    r = sp.add_parser('run'); r.add_argument('--device', required=True); r.add_argument('--serial')
+    r.add_argument('--game', type=int, action='append'); r.add_argument('--big-ok', action='store_true')
+    r.add_argument('--dry-run', action='store_true')
+    s = sp.add_parser('status'); s.add_argument('--device', required=True); s.add_argument('--serial')
+    a = ap.parse_args()
+    {'pair': pair, 'run': run, 'status': status}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

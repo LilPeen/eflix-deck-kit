@@ -1,0 +1,78 @@
+# ES-DE + E-Flix Games on Android, without E-Mirror (standalone)
+
+This is the **standalone version**: ES-DE on an Android tablet or phone, kept in step with E-Flix Games (RomM) from a
+computer over adb. It uses the same maps as the Steam Deck kit (systems, BIOS names, save tags), so the Deck, the
+TV, the browser and the device share one save per game.
+
+Using **E-Mirror** on the phone? Use the phone/car version instead (guide `ESDE-PHONE.md` in the E-Mirror repo,
+LilPeen/vivi). It does more: every game shows in ES-DE and downloads when you start it.
+
+| | Phone/car version (E-Mirror) | Standalone version (this) |
+| --- | --- | --- |
+| Whole library in ES-DE | Yes, downloads when you start a game | No: only the games you send to the device |
+| How games get there | Start one in ES-DE | Add it to the RomM collection **My Tablet**, then run the tool |
+| Save sync (RetroArch) | When a game starts and when it saves, plus every 6 h | Every time the tool runs |
+| Switch / Wii U | Opens the E-Flix stream | Not copied (stream them from the E-Flix Games site) |
+| Needs | E-Mirror on the device | A computer with adb that can reach the device |
+
+## What you need
+
+- The device: **ES-DE** (your Patreon APK), **RetroArch** (64-bit, `com.retroarch.aarch64`, from retroarch.com, not
+  Google Play), and any standalone emulators you like (PPSSPP, Dolphin, ...).
+- A computer with `adb` and Python 3, and a copy of this repo.
+- An E-Flix Games (RomM) account.
+
+## One-time setup
+
+1. **ES-DE first start.** Open ES-DE on the device. Allow file access, keep the ES-DE folder at `/sdcard/ES-DE`, pick
+   `/storage/emulated/0/ROMs` as the ROMs folder and say **yes** to "create system directories". Close ES-DE.
+2. **RetroArch first start.** Open RetroArch once, then close it. In RetroArch's Online Updater › Core Downloader,
+   get the cores for your systems (for example Snes9x, mGBA, Gambatte, Genesis Plus GX, PCSX ReARMed,
+   Mupen64Plus-Next or ParaLLEl N64, FCEUmm).
+3. **Wireless debugging.** On the device: Settings › Developer options › Wireless debugging › On. Pair it with your
+   computer once (`adb pair <ip>:<pair port>` and the code it shows), then `adb connect <ip>:<port>`. Over
+   Tailscale use the device's Tailscale address.
+4. **Sign in to E-Flix Games (pairing).** On the computer:
+
+   ```bash
+   python3 android/esde-android.py pair --device tablet --serial <ip>:<port> --romm https://games.example.com/api
+   ```
+
+   It shows a code and a link. Open the link while signed in to E-Flix Games and approve it. The sign-in is kept in
+   `~/.config/eflix-android/tablet.token` (only your user can read it). Nobody needs to see or copy it.
+5. **Pick games.** On the E-Flix Games site, make a collection called **My Tablet** (for a phone: **My Phone**, i.e.
+   "My" + the `--device` name) and add the games you want on the device.
+
+## Every time (or whenever you added games)
+
+```bash
+python3 android/esde-android.py run --device tablet
+```
+
+- Close ES-DE on the device first, so it picks up the new lists (if it's open, games and saves still sync and the
+  lists follow next time).
+- Games over 1 GB ask first. Add `--big-ok` to say yes to all of them, or `--game <id>` for one more game by its
+  RomM id. `--dry-run` shows what would happen without changing anything.
+- Then open ES-DE: your games are there with names, descriptions, covers, and an **On this Tablet** collection.
+
+`python3 android/esde-android.py status --device tablet` shows what is installed, free space and the last run.
+
+## What it changes on the device
+
+- `/sdcard/ROMs/<system>/`: the games (never deletes anything there).
+- `/sdcard/ES-DE/gamelists/<system>/gamelist.xml`, `downloaded_media/`, `collections/custom-On this Tablet.cfg`,
+  and the `CollectionSystemsCustom` line in `es_settings.xml`. The first change to each file keeps a `.bak-eflix` copy.
+- `/sdcard/RetroArch/system/`: BIOS files from E-Flix Games that were missing, plus the names cores look for
+  (the Saturn BIOS as `sega_101.bin` / `mpr-17933.bin`, like the Deck).
+- RetroArch's `retroarch.cfg` (backup `retroarch.cfg.bak-eflix`): quit with **Select + Start**, menu with **L3 + R3**,
+  on-screen buttons hidden while a controller is connected, and once: **pick up where you left off** (RetroArch
+  saves the moment you quit and loads it next time; turn it off in RetroArch's menu if you don't want it, the tool
+  won't turn it back on).
+- Saves: RetroArch battery saves (`/sdcard/RetroArch/saves/<core>/<game>.srm`) go up to E-Flix Games when they
+  changed and come down when E-Flix Games has a newer one. The device's copy is backed up on the computer first
+  (`~/.local/share/eflix-android/tablet/history/`); E-Flix Games keeps the last 10 of each game.
+
+## Undo
+
+Copy the `.bak-eflix` files back over the originals (with ES-DE and RetroArch closed) and delete the games you don't
+want from `/sdcard/ROMs`. Revoke the device's sign-in on the E-Flix Games site (Settings › devices / tokens).
