@@ -37,6 +37,7 @@ D = os.path.join(HOME, '.local/share/eflix/decksync-data')
 # Per-machine paths (2026-12-14): <D>/paths.json, every key optional, absent on the Deck. Used by GLaDOS's EmuDeck for
 # Windows, synced from WSL: {"emulation": "/mnt/d/Emulation", "ra_saves": ..., "dolphin": ..., "ppsspp_psp": ...,
 # "azahar_sdmc": ..., "cemu_mlc": ..., "rpcs3_hdd0": ..., "eden": ..., "systems": ["snes", ...] (only these folders),
+# "catchup": ["switch"] (archive systems fully re-checked every sync run, see sync()),
 # "index_from_api": true (rom folders are links WSL can't follow: index RomM's file names instead of listing them),
 # "rom_prefixes": {"D:\\Emulation\\esde-roms\\": "/mnt/d/Emulation/roms/"} (Windows paths the hooks get)}
 try:
@@ -273,8 +274,10 @@ def index():
                 break
             off += 500
         if PATHS.get('index_from_api'):     # the folder IS RomM's library (links): every RomM file name is a local game
+            real = lambda f: (lambda x: bool(x) and len(x) <= 6 and ' ' not in x)(os.path.splitext(f)[1])
+            stems = {os.path.splitext(f)[0] for f in names if real(f)}
             for f, rid in names.items():
-                if os.path.splitext(f)[1]:
+                if real(f) or f not in stems:   # files and game folders, not the extension-less copy of a file name
                     idx[os.path.join(d, f)] = rid
             continue
         for f in os.listdir(d):
@@ -393,7 +396,18 @@ def local_files(e):
     root = zip_root(e['folder'], info)
     if not root or not os.path.isdir(root):
         return {}
-    dirs = titles().get(str(e['rid']))  # learned title save dirs (relative to root)
+    dirs = list(titles().get(str(e['rid'])) or [])  # learned title save dirs (relative to root)
+    if info['title'] == 'switch':
+        # 2026-12-14: also the title id in the file name ("Game [0100...000][v..].nsp") -> nand/user/save/0/<profile>/<id>,
+        # so saves made outside the hooks (LaunchBox, Steam, the catch-up below) are found without a learned folder
+        m = re.search(r'\[(01[0-9A-Fa-f]{14})\]', e['stem'])
+        ub = os.path.join(root, 'nand/user/save/0000000000000000')
+        if m and os.path.isdir(ub):
+            for prof in sorted(os.listdir(ub)):
+                for tid in (m.group(1).upper(), m.group(1).lower()):
+                    rel = 'nand/user/save/0000000000000000/%s/%s' % (prof, tid)
+                    if os.path.isdir(os.path.join(root, rel)) and rel not in dirs:
+                        dirs.append(rel)
     out = {}
     if dirs:
         for rel in dirs + info.get('always', []):
@@ -813,6 +827,15 @@ def sync():
                 lh = set_hash(local_files(e))
                 if lh and lh != rec.get('local'):
                     reconcile(e, st, prefer_pull=False)
+            except Exception as ex:
+                log('sync: %s: %s' % (e['stem'], str(ex)[:200]))
+    # 2026-12-14: per-machine "catchup": ["switch"] in paths.json: full check of every game of those archive systems each
+    # run (pull newer RomM saves, push saves made outside the hooks). GLaDOS: LaunchBox/Steam launches have no hooks.
+    for path in list(st.get('index', {})):
+        e = rom_entry(st, path)
+        if e and e['folder'] in (PATHS.get('catchup') or []) and P[e['folder']][1] == 'zip':
+            try:
+                reconcile(e, st, prefer_pull=False)
             except Exception as ex:
                 log('sync: %s: %s' % (e['stem'], str(ex)[:200]))
     save_json(STATE, st)   # keep what was just synced: card_sync below re-reads the state file

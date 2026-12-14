@@ -15,5 +15,13 @@ Install (WSL user, not root):
    15-minute catch-up (RetroArch .srm, melonDS, DuckStation cards, GameCube GCI and PS2 folder card).
 6. PCSX2 slot 1 must be a FOLDER card (Mcd001.ps2 directory), like the Deck; a single-file card is skipped.
 
-Not synced on GLaDOS: Switch (EmuDeck uses Ryujinx/Ryubing there, whose save layout is not Eden's), Dreamcast
-(RetroArch Flycast VMU naming not set up like the Deck's), PS3 (RPCS3 dev_hdd0 not found in EmuDeck's folder).
+Switch (2026-12-14): Eden v0.2.1 (same as Deck/tablet/phone/stream) is GLaDOS's Switch emulator, portable in
+`%APPDATA%\EmuDeck\Emulators\eden-windows-msvc` (EmuDeck's own path, so ES-DE's EmuDeck find rule finds it) with its data in
+`user\` (paths.json `"eden"`). Its profile is RomM's (profiles.dat from a RomM Eden save), so save folders match the Deck's.
+`"catchup": ["switch"]` re-checks every Switch game each 15-minute run (pulls newer RomM saves, pushes saves made from
+LaunchBox/Steam, which have no hooks); save folders are also found from the title id in the file name.
+`eden.ps1` = Steam ROM Manager launcher for the Eden parser (decksync pre -> Eden -> post). Ryujinx stays installed
+as a per-game alternative (its saves are not synced).
+
+Not synced on GLaDOS: Dreamcast (RetroArch Flycast VMU naming not set up like the Deck's), PS3 (RPCS3 dev_hdd0 not found
+in EmuDeck's folder).
