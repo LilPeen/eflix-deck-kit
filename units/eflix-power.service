@@ -1,0 +1,7 @@
+[Unit]
+Description=E-Flix battery care: keep Steam's battery charge limit in effect (after boot, resume, updates)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/eflix/power.py check
+Nice=10
+TimeoutStartSec=2min

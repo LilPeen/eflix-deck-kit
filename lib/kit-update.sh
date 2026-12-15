@@ -48,6 +48,9 @@ if [ -e "$E/steamjs.py" ]; then           # E-Flix Play + Moonlight tile art (20
   mkdir -p "$E/art/play" "$E/art/moonlight"
   for f in "$N"/art/play/* "$N"/art/moonlight/*; do d="$E/art/$(basename "$(dirname "$f")")/$(basename "$f")"; [ -e "$d" ] || : > "$d"; done
 fi
+if [ -e "$E/power.py" ] && [ ! -e "$U/eflix-power.timer" ]; then   # battery care check timer (2026-12-15)
+  cp "$N/units/eflix-power.service" "$N/units/eflix-power.timer" "$U/" && newunits=1 && powerunits=1
+fi
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
   cp "$N/units/eflix-epic-hook.path" "$N/units/eflix-epic-hook.service" "$U/" && newunits=1 && epicunits=1
 fi
@@ -65,6 +68,7 @@ done
 for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
 put "$N/lib/gamestile.py" "$E/gamestile.py" 755
 put "$N/lib/tileart.py" "$E/tileart.py" 755
+put "$N/lib/power.py" "$E/power.py" 755
 mkdir -p "$E/art/play" "$E/art/moonlight"
 for f in "$N"/art/play/* "$N"/art/moonlight/*; do put "$f" "$E/art/$(basename "$(dirname "$f")")/$(basename "$f")" 644; done
 for f in "$N"/art/games/*; do put "$f" "$E/art/games/$(basename "$f")" 644; done
@@ -79,8 +83,16 @@ for f in "$N"/units/*; do [ -e "$U/$(basename "$f")" ] && ! cmp -s "$f" "$U/$(ba
 [ "${newunits:-0}" = 1 ] && [ -e "$U/esde-romm-mydeck.timer" ] && systemctl --user enable --now esde-romm-mydeck.timer >/dev/null 2>&1
 [ "${epicunits:-0}" = 1 ] && systemctl --user enable --now eflix-epic-hook.path >/dev/null 2>&1
 [ "${emuunits:-0}" = 1 ] && systemctl --user enable --now eflix-emu-update.timer >/dev/null 2>&1
+[ "${powerunits:-0}" = 1 ] && systemctl --user enable --now eflix-power.timer >/dev/null 2>&1
 [ "${deckunit:-0}" = 1 ] && systemctl --user enable --now eflix-deckplay.service >/dev/null 2>&1
 [[ " ${changed[*]} " == *" deckplay.py "* ]] && systemctl --user restart eflix-deckplay.service >/dev/null 2>&1
+
+# E-Flix Mods Decky plugin: Decky 3 only loads it as a module when package.json says so ("Unexpected token" before 12-15).
+# Needs root (Decky's folder); done only where sudo works without a password, otherwise running the kit again fixes it.
+EP="$HOME/homebrew/plugins/eflix-mods/package.json"
+if [ -f "$EP" ] && ! cmp -s "$N/plugins/eflix-mods/package.json" "$EP" && sudo -n true 2>/dev/null; then
+  sudo -n install -o root -g root -m644 "$N/plugins/eflix-mods/package.json" "$EP" && sudo -n systemctl restart plugin_loader && changed+=("eflix-mods")
+fi
 
 # keep the kit folder current too, so running the kit again uses the newest version
 rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old"; echo "$sha" > "$K/.version"

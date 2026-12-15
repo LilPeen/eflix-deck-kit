@@ -47,10 +47,25 @@ PICK=$(z --list --checklist --width=760 --height=460 \
   FALSE romm   "E-Flix Games: a full-screen E-Flix Games tile in Steam, and save sync so emulator saves follow you between Deck, TV and browser (account needed)" \
   FALSE twoxko  "2XKO (free fighting game by Riot): unofficial setup, you sign in to Riot during it" \
   FALSE rustdesk "RustDesk remote help, and the Deck stays awake while someone is connected" \
+  TRUE power   "Battery care: Steam's battery charge limit at 80 %, and no sleep while on the charger (Steam > Settings > Power)" \
   TRUE tidy    "Tidy up: retire CryoUtilities, move old desktop icons into a folder") || exit 0
 has() { [[ " $PICK " == *" $1 "* ]]; }
 say "picked: $PICK"
 DONE=(); SKIP=()
+
+# ---------- battery care (Steam's own Power settings) ----------
+if has power; then
+  install -m644 "$K/lib/steamjs.py" "$E/"; install -m755 "$K/lib/power.py" "$E/"
+  mkdir -p "$HOME/.config/eflix"
+  [ -f "$HOME/.config/eflix/power.conf" ] || printf '# E-Flix battery care (power.py). CHARGE_LIMIT: 50-100, 0 = leave alone. PLUGGED_SLEEP: never | keep\nCHARGE_LIMIT=80\nPLUGGED_SLEEP=never\n' > "$HOME/.config/eflix/power.conf"
+  cp "$K/units/eflix-power.service" "$K/units/eflix-power.timer" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload; systemctl --user enable --now eflix-power.timer >/dev/null 2>&1
+  if python3 "$E/power.py" setup; then
+    DONE+=("Battery care: charging stops at 80 %, and the Deck stays awake on the charger (change either in Steam > Settings > Power)")
+  else
+    SKIP+=("Battery care: Steam wasn't reachable, run in Game Mode later: python3 $E/power.py setup")
+  fi
+fi
 
 # ---------- E-Flix Games: what it is (no address here on purpose) ----------
 if has romm || has esde; then
