@@ -196,11 +196,15 @@ D
   # Deck Play: Play/Stream on the site starts the game on this Deck when it can run it (local helper, 127.0.0.1 only)
   install -m755 "$K/lib/deckplay.py" "$E/"; cp "$K/units/eflix-deckplay.service" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload; systemctl --user enable --now eflix-deckplay.service
+  # Steam art for the E-Flix Play and Moonlight tiles (cover, wide, hero, logo, icon)
+  install -m755 "$K/lib/tileart.py" "$E/"; mkdir -p "$E/art/play" "$E/art/moonlight"
+  cp "$K"/art/play/* "$E/art/play/"; cp "$K"/art/moonlight/* "$E/art/moonlight/"
   if python3 "$E/gamestile.py" >/dev/null 2>&1; then
     DONE+=("'E-Flix Games' tile in Steam (sign in once from Game Mode; it remembers you)")
   else
     SKIP+=("E-Flix Games tile: Steam wasn't reachable, run later: python3 $E/gamestile.py")
   fi
+  python3 "$E/tileart.py" >/dev/null 2>&1 || true
   if [ -s "$HOME/.local/share/eflix/decksync-data/.romm-token" ]; then
     DONE+=("E-Flix Games save sync (already paired)")
   else

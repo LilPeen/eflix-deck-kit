@@ -231,7 +231,9 @@ def tile():
     if not t:
         t = steam('const id = await SteamClient.Apps.AddShortcut(%s, "/usr/bin/python3", "%s", ""); '
                   'SteamClient.Apps.SetShortcutName(id, %s); return id;' % (json.dumps(TILE), E, json.dumps(TILE)))
-        if os.path.exists(E + 'art/games/games_icon.png'):
+        if os.path.exists(E + 'tileart.py'):           # cover, wide, hero, logo, icon (art/play)
+            subprocess.run([sys.executable, E + 'tileart.py'], capture_output=True, timeout=120)
+        elif os.path.exists(E + 'art/games/games_icon.png'):
             steam('SteamClient.Apps.SetShortcutIcon(%d, %s); return 1;' % (t, json.dumps(E + 'art/games/games_icon.png')))
     steam('SteamClient.Apps.SetShortcutLaunchOptions(%d, %s); return 1;' % (t, json.dumps('"%sdeckplay.py" run' % E)))
     return t

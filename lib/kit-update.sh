@@ -43,6 +43,11 @@ if [ -e "$E/gamestile.py" ]; then          # E-Flix Games tile: intro + art arri
   [ -e "$E/deckplay.py" ] || : > "$E/deckplay.py"
   [ -e "$U/eflix-deckplay.service" ] || { cp "$N/units/eflix-deckplay.service" "$U/" && newunits=1 && deckunit=1; }
 fi
+if [ -e "$E/steamjs.py" ]; then           # E-Flix Play + Moonlight tile art (2026-12-15)
+  [ -e "$E/tileart.py" ] || : > "$E/tileart.py"
+  mkdir -p "$E/art/play" "$E/art/moonlight"
+  for f in "$N"/art/play/* "$N"/art/moonlight/*; do d="$E/art/$(basename "$(dirname "$f")")/$(basename "$f")"; [ -e "$d" ] || : > "$d"; done
+fi
 if [ -e "$E/epic-login.sh" ] && [ ! -e "$U/eflix-epic-hook.path" ]; then
   cp "$N/units/eflix-epic-hook.path" "$N/units/eflix-epic-hook.service" "$U/" && newunits=1 && epicunits=1
 fi
@@ -59,6 +64,9 @@ for f in emu-update.py launch-hook decksync-hooks.sh padkeys.py eflix-screen.py 
 done
 for f in steamjs.py steamside.py; do put "$N/lib/$f" "$E/$f" 644; done
 put "$N/lib/gamestile.py" "$E/gamestile.py" 755
+put "$N/lib/tileart.py" "$E/tileart.py" 755
+mkdir -p "$E/art/play" "$E/art/moonlight"
+for f in "$N"/art/play/* "$N"/art/moonlight/*; do put "$f" "$E/art/$(basename "$(dirname "$f")")/$(basename "$f")" 644; done
 for f in "$N"/art/games/*; do put "$f" "$E/art/games/$(basename "$f")" 644; done
 for f in "$N"/art/esde/*; do put "$f" "$E/art/esde/$(basename "$f")" 644; done
 units=0
@@ -84,4 +92,5 @@ rm -rf "$K.old"; [ -d "$K" ] && mv "$K" "$K.old"; mv "$N" "$K" && rm -rf "$K.old
 [ -s "$E/switchmods.py" ] && python3 "$E/switchmods.py" >/dev/null 2>&1
 [ -s "$E/esde-intro.sh" ] && [ -f "$E/steamside.py" ] && python3 "$E/steamside.py" --intro >/dev/null 2>&1
 [ -s "$E/gamestile.py" ] && python3 "$E/gamestile.py" --fix >/dev/null 2>&1   # E-Flix Games tile: standard Chrome flags
+[ -s "$E/tileart.py" ] && python3 "$E/tileart.py" >/dev/null 2>&1   # E-Flix Play + Moonlight tile art (once per tile)
 log "updated to ${sha:0:7}${changed:+: ${changed[*]}}"
