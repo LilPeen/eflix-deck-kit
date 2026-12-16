@@ -45,6 +45,8 @@ PINS = {
     'shadps4': 'its launcher manages its own emulator builds (autoUpdate off); experimental, update by hand',
     'emudeck': 'the EmuDeck app re-applies its own settings over the E-Flix ones; open it yourself when you want a new EmuDeck',
     'citra': 'project ended, nothing to update',
+    'dolphin': 'GameCube/Wii: same Dolphin release (2609b) on the Deck, Android and the stream nodes so saves and save states stay compatible; move all together by hand',
+    'melonds': 'DS: same melonDS release (1.1) as the desktop/stream copies so saves and save states stay compatible; move together by hand',
 }
 
 # AppImages: name -> (file in ~/Applications, source, asset pattern, channel, test)
@@ -525,6 +527,29 @@ def flatpak_version(app):
     return m.group(1) if m else ''
 
 
+def sync_masks(p, st):
+    """Pinned flatpaks also get `flatpak mask --user`, so nothing else (EmuDeck, Discover, a plain `flatpak update`)
+    moves them either; masks the kit set are lifted again when the pin goes. Masks you set yourself are left alone."""
+    try:
+        r = sh(['flatpak', 'mask', '--user'], timeout=60)
+        if r.returncode != 0:
+            return
+        have = set(r.stdout.split())
+        for name, (app, _s) in FLATPAKS.items():
+            it = st['items'].get(name, {})
+            if name in p:
+                if app not in have and flatpak_commit(app):
+                    if sh(['flatpak', 'mask', '--user', app], timeout=60).returncode == 0:
+                        st['items'].setdefault(name, {})['kit_mask'] = True
+                        log(f'{name}: pinned, flatpak masked')
+            elif it.get('kit_mask'):
+                if app not in have or sh(['flatpak', 'mask', '--user', '--remove', app], timeout=60).returncode == 0:
+                    it.pop('kit_mask', None)
+                    log(f'{name}: unpinned, flatpak mask removed')
+    except Exception as e:
+        log(f'sync_masks: {e}')
+
+
 def update_flatpak(name, st, ups, force=False):
     app, system = FLATPAKS[name]
     it = st['items'].setdefault(name, {})
@@ -790,9 +815,9 @@ def main():
     if a[0] in ('pin', 'unpin', 'rollback', 'test') and len(a) < 2:
         print('which one? names: ' + ' '.join(list(APPIMAGES) + list(FLATPAKS) + ['emudeck-backend'])); return
     if a[0] == 'pin':
-        st['items'].setdefault(a[1], {})['pinned'] = 'pinned by hand on ' + time.strftime('%F'); save(st); print('pinned', a[1]); return
+        st['items'].setdefault(a[1], {})['pinned'] = 'pinned by hand on ' + time.strftime('%F'); sync_masks(pins(st), st); save(st); print('pinned', a[1]); return
     if a[0] == 'unpin':
-        st['items'].setdefault(a[1], {}).pop('pinned', None); st['items'][a[1]].pop('bad', None); save(st)
+        st['items'].setdefault(a[1], {}).pop('pinned', None); st['items'][a[1]].pop('bad', None); sync_masks(pins(st), st); save(st)
         if a[1] in PINS: print(f'{a[1]} is a kit default pin: add UNPIN="{a[1]}" to {CONF} to lift it')
         else: print('unpinned', a[1])
         return
@@ -824,6 +849,7 @@ def main():
             quiet()                  # every tick: cheap, only touches closed programs, undoes an EmuDeck settings reset
         except Exception as e:
             log(f'quiet: {e}')
+        sync_masks(p, st)            # pinned flatpaks stay masked (cheap: one `flatpak mask` call when nothing changes)
         why = gate(st, c)
         save(st)
         if why:
